@@ -40,8 +40,14 @@ Thumbs.db
 # Local logs
 *.log
 
-# Local Configs
+# Local Configs & Secrets
 backup_settings.json
+.ngnc_secret
+
+# Runtime SQLite Databases
+*.db
+*.db-wal
+*.db-shm
 
 # Extracted archives & temporary binaries
 VLAN Search.exe_extracted/
