@@ -20,7 +20,7 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
     <link rel="icon" type="image/png" sizes="64x64" href="/icons/favicon.png">
     <link rel="shortcut icon" href="/favicon.ico">
-    <link rel="stylesheet" href="style.css?v=1.4.6">
+    <link rel="stylesheet" href="style.css?v=1.4.7">
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
     <!-- Chart.js -->
@@ -91,6 +91,12 @@
                     <button id="btnOpenCustomerTracker" class="btn-admin-console" style="background: linear-gradient(135deg, rgba(16, 185, 129, 0.1), rgba(16, 185, 129, 0.2)); border: 1px solid rgba(16, 185, 129, 0.3); color: #10b981;" title="Customer Issue & Activity Tracker">
                         <i data-lucide="user-check"></i>
                         Customer Tracker
+                    </button>
+
+                    <!-- WhatsApp Operations Link -->
+                    <button id="btnOpenWhatsApp" class="btn-admin-console" style="background: linear-gradient(135deg, rgba(34, 197, 94, 0.14), rgba(16, 185, 129, 0.28)); border: 1px solid rgba(34, 197, 94, 0.45); color: #4ade80;" title="NGNC WhatsApp Operations (Installation, Troubleshoot &amp; SAT Inbox)">
+                        <i data-lucide="message-square"></i>
+                        WhatsApp Ops
                     </button>
 
                     <!-- Project Work Link -->
@@ -165,23 +171,23 @@
 
                     <!-- NCSS Task Management Quick Launcher & Live Counters -->
                     <div class="ncss-quick-widget">
-                        <button type="button" id="btnOpenNcssTasks" class="ncss-widget-launcher-btn" title="Open NCSS Task Management">
+                        <button type="button" id="btnOpenNcssTasks" class="ncss-widget-launcher-btn" title="Open NCSS Task Management in a new window">
                             <span style="display: inline-flex; align-items: center; gap: 0.45rem;">
                                 <i data-lucide="clipboard-list" style="width: 17px; height: 17px;"></i>
                                 <span>NCSS Tasks</span>
                             </span>
-                            <i data-lucide="chevron-right" style="width: 15px; height: 15px; opacity: 0.85;"></i>
+                            <i data-lucide="external-link" style="width: 14px; height: 14px; opacity: 0.85;"></i>
                         </button>
                         <div class="ncss-widget-counters">
-                            <button type="button" id="btnNcssWidgetUnassigned" class="ncss-counter-pill counter-unassigned" title="View Unassigned NCSS Tasks">
+                            <button type="button" id="btnNcssWidgetUnassigned" class="ncss-counter-pill counter-unassigned" title="Open Unassigned NCSS Tasks in a new window">
                                 <span class="ncss-counter-label">Unassigned</span>
                                 <span id="ncssWidgetUnassigned" class="ncss-counter-val">0</span>
                             </button>
-                            <button type="button" id="btnNcssWidgetPending" class="ncss-counter-pill counter-pending" title="View Pending NCSS Tasks">
+                            <button type="button" id="btnNcssWidgetPending" class="ncss-counter-pill counter-pending" title="Open Pending NCSS Tasks in a new window">
                                 <span class="ncss-counter-label">Pending</span>
                                 <span id="ncssWidgetPending" class="ncss-counter-val">0</span>
                             </button>
-                            <button type="button" id="btnNcssWidgetToday" class="ncss-counter-pill counter-today" title="Today's Total NCSS Tasks">
+                            <button type="button" id="btnNcssWidgetToday" class="ncss-counter-pill counter-today" title="Open Today's NCSS Tasks in a new window">
                                 <span class="ncss-counter-label">Today Total</span>
                                 <span id="ncssWidgetToday" class="ncss-counter-val">0</span>
                             </button>
@@ -442,6 +448,53 @@
                     <h3>No tasks found</h3>
                     <p>Change your search filters or start a new task using the control deck above.</p>
                 </div>
+
+                <!-- WhatsApp Outside-Staff Request Tracker Table -->
+                <section id="waTrackerSection" class="wa-tracker-section">
+                    <div class="wa-tracker-header">
+                        <div class="wa-tracker-title-block">
+                            <h3>
+                                <i data-lucide="message-square-warning" style="width: 18px; height: 18px; color: #34d399;"></i>
+                                WhatsApp Outside-Staff Request Tracker
+                            </h3>
+                            <span class="wa-tracker-sub">Every non-staff message in tracked NGNC groups &bull; Unread until staff reacts/replies &bull; Solved when staff writes <code>solved</code> / <code>done</code></span>
+                        </div>
+                        <div class="wa-tracker-kpis">
+                            <button type="button" class="wa-sla-chip active" data-wa-ack="ALL">All Outside <span id="waTrackerCntAll" class="wa-sla-cnt">0</span></button>
+                            <button type="button" class="wa-sla-chip chip-unread" data-wa-ack="unread">Unread <span id="waTrackerCntUnread" class="wa-sla-cnt">0</span></button>
+                            <button type="button" class="wa-sla-chip chip-ack" data-wa-ack="acknowledged">Acknowledged <span id="waTrackerCntAck" class="wa-sla-cnt">0</span></button>
+                            <button type="button" class="wa-sla-chip chip-solved" data-wa-ack="solved">Solved <span id="waTrackerCntSolved" class="wa-sla-cnt">0</span></button>
+                        </div>
+                    </div>
+                    <div class="wa-tracker-toolbar">
+                        <select id="waTrackerDomain" class="wa-tracker-select" title="Filter by Channel">
+                            <option value="relevant">All Tracked Groups</option>
+                            <option value="installation">Installation</option>
+                            <option value="troubleshoot">T-Shoot</option>
+                            <option value="sat">SAT</option>
+                        </select>
+                        <input type="text" id="waTrackerSearch" class="wa-tracker-search" placeholder="Filter by sender, CR#, client ID, message or staff responder...">
+                        <button type="button" id="btnWaTrackerRefresh" class="btn-wa-tracker-secondary">Refresh</button>
+                        <button type="button" id="btnWaTrackerConsole" class="btn-wa-tracker-primary">Open WhatsApp OPS</button>
+                    </div>
+                    <div class="tasks-table-layout wa-tracker-table-wrap">
+                        <table class="spreadsheet-table wa-tracker-table">
+                            <thead>
+                                <tr>
+                                    <th style="width: 11%;">Time</th>
+                                    <th style="width: 16%;">Group &amp; Domain</th>
+                                    <th style="width: 15%;">Outside Sender</th>
+                                    <th style="width: 28%;">Message Details</th>
+                                    <th style="width: 17%;">Staff Response &amp; SLA</th>
+                                    <th style="width: 13%;">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="waTrackerTableBody">
+                                <tr><td colspan="6" style="text-align:center;color:var(--text-secondary);padding:1.2rem;">Loading outside-staff WhatsApp requests...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
             </main>
         </div>
     </div>
@@ -1906,6 +1959,6 @@
     <!-- Toast Notifications Container -->
     <div id="toastContainer" class="toast-container-deck"></div>
 
-    <script src="script.js?v=1.5.2"></script>
+    <script src="script.js?v=1.5.4"></script>
 </body>
 </html>

@@ -1123,6 +1123,30 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // Open WhatsApp Installation & Troubleshoot Hub
+    const btnOpenWhatsApp = document.getElementById('btnOpenWhatsApp');
+    if (btnOpenWhatsApp) {
+        btnOpenWhatsApp.addEventListener('click', () => {
+            window.open('/whatsapp/', '_blank');
+        });
+    }
+
+    // Open Dedicated Troubleshoot Only WhatsApp Menu
+    const btnOpenWaTroubleshoot = document.getElementById('btnOpenWaTroubleshoot');
+    if (btnOpenWaTroubleshoot) {
+        btnOpenWaTroubleshoot.addEventListener('click', () => {
+            window.open('/whatsapp/?domain=troubleshoot', '_blank');
+        });
+    }
+
+    // Open Dedicated SAT Only WhatsApp Menu
+    const btnOpenWaSat = document.getElementById('btnOpenWaSat');
+    if (btnOpenWaSat) {
+        btnOpenWaSat.addEventListener('click', () => {
+            window.open('/whatsapp/?domain=sat', '_blank');
+        });
+    }
+
     // Open Roster Modal
     btnViewRoster.addEventListener('click', () => {
         if (rosterModal) {
@@ -2429,6 +2453,12 @@ document.addEventListener('DOMContentLoaded', () => {
             if (data.ncss_summary && typeof updateNcssWidgetSummary === 'function') {
                 updateNcssWidgetSummary(data.ncss_summary);
             }
+            if (data.wa_summary && typeof updateWaWidgetSummary === 'function') {
+                updateWaWidgetSummary(data.wa_summary);
+            }
+            if (Array.isArray(data.wa_outside_messages) && typeof updateWaOutsideTrackerData === 'function') {
+                updateWaOutsideTrackerData(data.wa_outside_messages, data.wa_summary || {});
+            }
             if (latestDutyStatus && Array.isArray(latestDutyStatus.quick_task_presets)) {
                 quickTaskPresets = latestDutyStatus.quick_task_presets;
             }
@@ -2459,7 +2489,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 rLen: (data.roster || []).length,
                 bTotal: latestDutyStatus && latestDutyStatus.break_totals_today ? latestDutyStatus.break_totals_today.total_count : 0,
                 bSec: latestDutyStatus && latestDutyStatus.break_totals_today ? latestDutyStatus.break_totals_today.total_seconds : 0,
-                ncss: data.ncss_summary || null
+                ncss: data.ncss_summary || null,
+                wa: data.wa_summary || null
             });
             const hasChanged = (window.__lastStateFingerprint !== stateFingerprint);
             window.__lastStateFingerprint = stateFingerprint;
@@ -5600,6 +5631,127 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    function updateWaWidgetSummary(summary) {
+        if (!summary) return;
+        const tot = summary.unread_count != null ? Number(summary.unread_count) : Number(summary.today_relevant || 0);
+        const inst = summary.unread_installation != null ? Number(summary.unread_installation) : Number(summary.today_installation || 0);
+        const ts = summary.unread_troubleshoot != null ? Number(summary.unread_troubleshoot) : Number(summary.today_troubleshoot || 0);
+        const sat = summary.unread_sat != null ? Number(summary.unread_sat) : Number(summary.today_sat || 0);
+        const elTot = document.getElementById('waWidgetTotal');
+        const elInst = document.getElementById('waWidgetInstall');
+        const elTs = document.getElementById('waWidgetTshoot');
+        const elSat = document.getElementById('waWidgetSat');
+        if (elTot) elTot.textContent = tot;
+        if (elInst) elInst.textContent = inst;
+        if (elTs) elTs.textContent = ts;
+        if (elSat) elSat.textContent = sat;
+        const bInst = document.getElementById('btnWaWidgetInstall');
+        const bTs = document.getElementById('btnWaWidgetTshoot');
+        const bSat = document.getElementById('btnWaWidgetSat');
+        if (bInst) bInst.classList.toggle('has-alert', inst > 0);
+        if (bTs) bTs.classList.toggle('has-alert', ts > 0);
+        if (bSat) bSat.classList.toggle('has-alert', sat > 0);
+
+        const cAll = document.getElementById('waTrackerCntAll');
+        const cUnread = document.getElementById('waTrackerCntUnread');
+        const cAck = document.getElementById('waTrackerCntAck');
+        const cSolved = document.getElementById('waTrackerCntSolved');
+        if (cAll && summary.outside_total != null) cAll.textContent = Number(summary.outside_total || 0);
+        if (cUnread && summary.unread_count != null) cUnread.textContent = Number(summary.unread_count || 0);
+        if (cAck && summary.acknowledged_count != null) cAck.textContent = Number(summary.acknowledged_count || 0);
+        if (cSolved && summary.solved_count != null) cSolved.textContent = Number(summary.solved_count || 0);
+    }
+
+    let cachedWaOutsideMessages = [];
+    let waTrackerAckFilter = 'ALL';
+    let lastWaTrackerHash = '';
+
+    function updateWaOutsideTrackerData(messages, summary) {
+        cachedWaOutsideMessages = Array.isArray(messages) ? messages : [];
+        if (summary) updateWaWidgetSummary(summary);
+        renderWaOutsideTrackerTable(false);
+    }
+
+    function renderWaOutsideTrackerTable(forceRender = true) {
+        const tbody = document.getElementById('waTrackerTableBody');
+        if (!tbody) return;
+        const domVal = (document.getElementById('waTrackerDomain')?.value || 'relevant').toLowerCase();
+        const searchVal = (document.getElementById('waTrackerSearch')?.value || '').trim().toLowerCase();
+
+        const filtered = cachedWaOutsideMessages.filter(m => {
+            const st = String(m.ack_status || 'unread').toLowerCase();
+            if (waTrackerAckFilter !== 'ALL' && st !== waTrackerAckFilter) return false;
+            const d = String(m.ngnc_domain || '').toLowerCase();
+            const gt = String(m.group_tag || '').toLowerCase();
+            if (domVal === 'installation' && d !== 'installation' && gt !== 'installation') return false;
+            if (domVal === 'troubleshoot' && d !== 'troubleshoot' && gt !== 'troubleshoot') return false;
+            if (domVal === 'sat' && d !== 'sat' && gt !== 'sat') return false;
+            if (searchVal) {
+                const hay = [
+                    m.sender_name, m.sender_phone, m.chat_title, m.body,
+                    m.acked_by, m.solved_by, m.ack_note, m.solve_note,
+                    ...(Array.isArray(m.extracted_ids) ? m.extracted_ids : [])
+                ].join(' ').toLowerCase();
+                if (!hay.includes(searchVal)) return false;
+            }
+            return true;
+        });
+
+        const fp = filtered.map(m => `${m.id}:${m.ack_status}:${m.acked_by}:${m.solved_by}:${m.linked_task_id}`).join('|') + `|f:${waTrackerAckFilter}:${domVal}:${searchVal}`;
+        if (!forceRender && fp === lastWaTrackerHash) return;
+        lastWaTrackerHash = fp;
+
+        if (!filtered.length) {
+            tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-secondary);padding:1.25rem;">No outside-staff WhatsApp requests match the current filter.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = filtered.map(m => {
+            const st = String(m.ack_status || 'unread').toLowerCase();
+            const stLabel = st === 'solved' ? 'Solved' : (st === 'acknowledged' ? 'Acknowledged' : 'Unread');
+            const domLbl = m.ngnc_domain === 'installation' ? 'INSTALL' : (m.ngnc_domain === 'sat' ? 'SAT' : (m.ngnc_domain === 'troubleshoot' ? 'T-SHOOT' : String(m.group_tag || 'NGNC').toUpperCase()));
+            const idsHtml = Array.isArray(m.extracted_ids) && m.extracted_ids.length
+                ? `<div style="margin-top:0.25rem;display:flex;gap:0.25rem;flex-wrap:wrap;">${m.extracted_ids.slice(0, 4).map(x => `<span style="font-size:0.68rem;padding:0.06rem 0.35rem;border-radius:4px;background:rgba(56,189,248,0.14);color:#7dd3fc;">${escapeHtml(x)}</span>`).join('')}</div>`
+                : '';
+
+            let proofHtml = '<div class="wa-sla-proof">Waiting for staff reaction or reply</div>';
+            if (st === 'acknowledged') {
+                const via = m.ack_type === 'reaction' ? 'reacted' : (m.ack_type === 'manual' ? 'acked manually' : 'replied');
+                const noteTxt = m.ack_note ? ` — "${escapeHtml(String(m.ack_note).slice(0, 90))}"` : '';
+                proofHtml = `<div class="wa-sla-proof"><strong>${escapeHtml(m.acked_by || 'Staff')}</strong> ${via}${noteTxt}<br><span>${escapeHtml(m.acked_at || '')}</span></div>`;
+            } else if (st === 'solved') {
+                const noteTxt = m.solve_note ? ` — "${escapeHtml(String(m.solve_note).slice(0, 90))}"` : '';
+                proofHtml = `<div class="wa-sla-proof">Solved by <strong>${escapeHtml(m.solved_by || m.acked_by || 'Staff')}</strong>${noteTxt}<br><span>${escapeHtml(m.solved_at || '')}</span></div>`;
+            }
+
+            const taskBtn = m.linked_task_id
+                ? `<span style="font-size:0.72rem;font-weight:700;color:#34d399;">Task ${escapeHtml(m.linked_task_id)}</span>`
+                : `<button type="button" class="wa-mini-btn task" data-wa-action="task" data-id="${m.id}">+ Task</button>`;
+            const ackBtn = st === 'unread'
+                ? `<button type="button" class="wa-mini-btn ack" data-wa-action="ack" data-id="${m.id}">Ack</button>`
+                : '';
+            const solveBtn = st !== 'solved'
+                ? `<button type="button" class="wa-mini-btn solve" data-wa-action="solve" data-id="${m.id}">Solve</button>`
+                : '';
+            const replyBtn = `<button type="button" class="wa-mini-btn" data-wa-action="reply" data-id="${m.id}" data-jid="${escapeHtml(m.chat_jid || '')}">Reply</button>`;
+
+            return `<tr>
+                <td style="font-size:0.76rem;white-space:nowrap;">${escapeHtml(m.created_at || '')}</td>
+                <td>
+                    <div style="font-weight:700;font-size:0.8rem;">${escapeHtml(domLbl)}</div>
+                    <div style="font-size:0.72rem;color:var(--text-secondary);">${escapeHtml(m.chat_title || '')}</div>
+                </td>
+                <td>
+                    <div style="font-weight:700;font-size:0.82rem;">${escapeHtml(m.sender_name || 'Outside Member')}</div>
+                    <div style="font-size:0.72rem;color:var(--text-secondary);">${escapeHtml(m.sender_phone || '')}</div>
+                </td>
+                <td style="font-size:0.81rem;white-space:pre-wrap;word-break:break-word;max-width:360px;">${escapeHtml(String(m.body || '').slice(0, 320))}${idsHtml}</td>
+                <td><span class="wa-sla-badge ${st}">${stLabel}</span>${proofHtml}</td>
+                <td><div class="wa-tracker-act-row">${taskBtn}${ackBtn}${solveBtn}${replyBtn}</div></td>
+            </tr>`;
+        }).join('');
+    }
+
     const ncssSearchInput = document.getElementById('ncssSearchInput');
     const ncssScopeFilter = document.getElementById('ncssScopeFilter');
     const ncssAssigneeFilter = document.getElementById('ncssAssigneeFilter');
@@ -5807,16 +5959,29 @@ document.addEventListener('DOMContentLoaded', () => {
         const myName = (currentUser && currentUser.name ? currentUser.name.trim().toLowerCase() : '');
         const isAdmin = currentUser && currentUser.role === 'admin';
 
-        // Stats Summary
-        const total = allNcssTasks.length;
-        const mineCount = allNcssTasks.filter(t => (t.assigned_to || '').trim().toLowerCase() === myName).length;
-        const unassignedCount = allNcssTasks.filter(t => isNcssTaskUnassigned(t)).length;
-        const progressCount = allNcssTasks.filter(t => t.status === 'In Progress').length;
-        const pendingCount = allNcssTasks.filter(t => t.status === 'Pending' && !isNcssTaskUnassigned(t)).length;
-        const completedCount = allNcssTasks.filter(t => t.status === 'Completed').length;
-
         const nowDt = new Date();
-        const todayIso = `${nowDt.getFullYear()}-${String(nowDt.getMonth() + 1).padStart(2, '0')}-${String(nowDt.getDate()).padStart(2, '0')}`;
+        let todayIso = `${nowDt.getFullYear()}-${String(nowDt.getMonth() + 1).padStart(2, '0')}-${String(nowDt.getDate()).padStart(2, '0')}`;
+        try {
+            todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(nowDt);
+        } catch (e) {}
+
+        // Only show today's tasks + active/pending carry-overs on dashboard (hide previous days' Completed tasks)
+        const dashboardTasks = allNcssTasks.filter(t => {
+            if (!t) return false;
+            const st = String(t.status || '').trim();
+            if (st !== 'Completed') return true;
+            const endStr = String(t.end_time || '').trim();
+            if (endStr) return endStr.startsWith(todayIso);
+            return String(t.created_at || '').trim().startsWith(todayIso);
+        });
+
+        // Stats Summary
+        const total = dashboardTasks.length;
+        const mineCount = dashboardTasks.filter(t => (t.assigned_to || '').trim().toLowerCase() === myName).length;
+        const unassignedCount = dashboardTasks.filter(t => isNcssTaskUnassigned(t)).length;
+        const progressCount = dashboardTasks.filter(t => t.status === 'In Progress').length;
+        const pendingCount = dashboardTasks.filter(t => t.status === 'Pending' && !isNcssTaskUnassigned(t)).length;
+        const completedCount = dashboardTasks.filter(t => t.status === 'Completed').length;
         const todayCount = allNcssTasks.filter(t => String(t.created_at || '').startsWith(todayIso)).length;
 
         updateNcssWidgetSummary({
@@ -5838,7 +6003,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const catFilterVal = ncssCategoryFilter ? ncssCategoryFilter.value : 'ALL';
         const statusVal = ncssStatusFilter ? ncssStatusFilter.value : 'ALL';
 
-        const filtered = allNcssTasks.filter(t => {
+        const filtered = dashboardTasks.filter(t => {
             const unassigned = isNcssTaskUnassigned(t);
             const effectiveStatus = unassigned ? 'Unassigned' : t.status;
             const taskCat = (t.category || 'Other').trim();
@@ -6264,16 +6429,87 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (btnOpenNcssTasks) {
-        btnOpenNcssTasks.addEventListener('click', () => openNcssModalWithFilter('ALL'));
+        btnOpenNcssTasks.addEventListener('click', () => window.open('/ncss/', '_blank'));
     }
     if (btnNcssWidgetUnassigned) {
-        btnNcssWidgetUnassigned.addEventListener('click', () => openNcssModalWithFilter('Unassigned'));
+        btnNcssWidgetUnassigned.addEventListener('click', () => window.open('/ncss/?status=Unassigned', '_blank'));
     }
     if (btnNcssWidgetPending) {
-        btnNcssWidgetPending.addEventListener('click', () => openNcssModalWithFilter('Pending'));
+        btnNcssWidgetPending.addEventListener('click', () => window.open('/ncss/?status=Pending', '_blank'));
     }
     if (btnNcssWidgetToday) {
-        btnNcssWidgetToday.addEventListener('click', () => openNcssModalWithFilter('ALL'));
+        btnNcssWidgetToday.addEventListener('click', () => window.open('/ncss/', '_blank'));
+    }
+
+    const waWidgetBindings = [
+        ['btnWaWidgetLauncher', '/whatsapp/'],
+        ['btnWaWidgetInstall', '/whatsapp/?domain=installation&ack=unread'],
+        ['btnWaWidgetTshoot', '/whatsapp/?domain=troubleshoot&ack=unread'],
+        ['btnWaWidgetSat', '/whatsapp/?domain=sat&ack=unread']
+    ];
+    waWidgetBindings.forEach(([elId, targetUrl]) => {
+        const el = document.getElementById(elId);
+        if (el) {
+            el.addEventListener('click', () => {
+                window.open(targetUrl, '_blank');
+            });
+        }
+    });
+
+    // Main Dashboard Outside-Staff WhatsApp Request Tracker controls
+    document.querySelectorAll('.wa-sla-chip').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('.wa-sla-chip').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            waTrackerAckFilter = btn.dataset.waAck || 'ALL';
+            renderWaOutsideTrackerTable(true);
+        });
+    });
+    const waTrackerDomEl = document.getElementById('waTrackerDomain');
+    if (waTrackerDomEl) waTrackerDomEl.addEventListener('change', () => renderWaOutsideTrackerTable(true));
+    const waTrackerSearchEl = document.getElementById('waTrackerSearch');
+    if (waTrackerSearchEl) waTrackerSearchEl.addEventListener('input', () => renderWaOutsideTrackerTable(true));
+    const btnWaTrackerRefresh = document.getElementById('btnWaTrackerRefresh');
+    if (btnWaTrackerRefresh) btnWaTrackerRefresh.addEventListener('click', () => fetchTasks());
+    const btnWaTrackerConsole = document.getElementById('btnWaTrackerConsole');
+    if (btnWaTrackerConsole) btnWaTrackerConsole.addEventListener('click', () => window.open('/whatsapp/', '_blank'));
+
+    const waTrackerTbody = document.getElementById('waTrackerTableBody');
+    if (waTrackerTbody) {
+        waTrackerTbody.addEventListener('click', async (ev) => {
+            const btn = ev.target.closest('button[data-wa-action]');
+            if (!btn) return;
+            const act = btn.dataset.waAction;
+            const msgId = Number(btn.dataset.id || 0);
+            if (!msgId) return;
+            if (act === 'ack' || act === 'solve') {
+                const status = act === 'solve' ? 'solved' : 'acknowledged';
+                const r = await fetch(`/api/whatsapp/messages/${msgId}/ack`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ status })
+                });
+                if (r.ok) fetchTasks();
+            } else if (act === 'task') {
+                const owner = (currentUser && currentUser.name) ? currentUser.name : '';
+                const r = await fetch(`/api/whatsapp/messages/${msgId}/create-task`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ owner, status: 'In Progress' })
+                });
+                if (r.ok) fetchTasks();
+            } else if (act === 'reply') {
+                const jid = btn.dataset.jid || '';
+                const txt = prompt('Send WhatsApp reply to this group (writing "solved" or "done" marks it Solved):');
+                if (!txt || !txt.trim()) return;
+                const r = await fetch('/api/whatsapp/send', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ jid, text: txt.trim(), reply_to_msg_id: msgId })
+                });
+                if (r.ok) fetchTasks();
+            }
+        });
     }
 
     if (btnCloseNcssTasksModal) {

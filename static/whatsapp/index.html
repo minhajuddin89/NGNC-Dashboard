@@ -1,0 +1,1532 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NGNC WhatsApp Operations — Installation &amp; Troubleshoot</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script>
+    if (window.location.pathname === '/whatsapp') {
+      window.location.replace('/whatsapp/' + window.location.search + window.location.hash);
+    }
+    (function () {
+      const _origFetch = window.fetch.bind(window);
+      window.fetch = function (input, init) {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        if (url.startsWith('/api/') || url.includes('/api/')) {
+          const token = localStorage.getItem('ngncAuthToken');
+          if (token) {
+            init = init ? Object.assign({}, init) : {};
+            const headers = new Headers(init.headers || (typeof input !== 'string' && input.headers) || {});
+            if (!headers.has('Authorization')) headers.set('Authorization', 'Bearer ' + token);
+            init.headers = headers;
+          }
+        }
+        return _origFetch(input, init).then((res) => {
+          if (res.status === 401 && url.includes('/api/')) {
+            document.getElementById('authNotice')?.classList.remove('hidden');
+          }
+          return res;
+        });
+      };
+    })();
+  </script>
+  <style>
+    :root {
+      --bg: #070b14;
+      --surface: #0f172a;
+      --card: #131c31;
+      --border: #24324d;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --sky: #38bdf8;
+      --emerald: #10b981;
+      --orange: #f97316;
+      --red: #ef4444;
+      --violet: #a855f7;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .hidden { display: none !important; }
+    .topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      position: sticky;
+      top: 0;
+      z-index: 30;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-badge {
+      width: 34px; height: 34px; border-radius: 9px;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      display: grid; place-items: center; color: #34d399; font-weight: 800; font-size: 14px;
+    }
+    .brand h1 { font-size: 16px; font-weight: 800; }
+    .brand p { font-size: 11px; color: var(--muted); }
+    .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      border: 1px solid var(--border); background: #1e293b; color: #cbd5e1;
+    }
+    .status-pill.connected { background: rgba(16,185,129,0.16); border-color: rgba(16,185,129,0.45); color: #34d399; }
+    .status-pill.connecting { background: rgba(56,189,248,0.16); border-color: rgba(56,189,248,0.45); color: #38bdf8; }
+    .status-pill.offline { background: rgba(239,68,68,0.16); border-color: rgba(239,68,68,0.4); color: #f87171; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    button, select, input {
+      font-family: inherit; font-size: 12px; color: var(--text);
+      background: #172238; border: 1px solid var(--border); border-radius: 8px;
+      padding: 7px 11px; outline: none;
+    }
+    button { cursor: pointer; font-weight: 700; transition: 0.15s ease; }
+    button:hover { border-color: var(--sky); }
+    .btn-primary { background: #0284c7; border-color: #0ea5e9; color: #fff; }
+    .btn-primary:hover { background: #0369a1; }
+    .btn-green { background: #059669; border-color: #10b981; color: #fff; }
+    .btn-green:hover { background: #047857; }
+    .btn-amber { background: #c2410c; border-color: #f97316; color: #fff; }
+    .btn-danger { background: #991b1b; border-color: #ef4444; color: #fff; }
+
+    .container { max-width: 1400px; margin: 0 auto; padding: 16px 20px 36px; }
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 10px; margin-bottom: 14px;
+    }
+    .kpi {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .kpi-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--muted); }
+    .kpi-val { font-size: 26px; font-weight: 800; margin-top: 2px; }
+
+    .toolbar {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      margin-bottom: 14px;
+    }
+    .chip { background: #18233a; color: #cbd5e1; padding: 6px 12px; border-radius: 999px; font-size: 12px; }
+    .chip.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+
+    .feed { display: flex; flex-direction: column; gap: 10px; }
+    .msg-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 14px; border-left: 4px solid #334155;
+    }
+    .msg-card.installation { border-left-color: var(--sky); }
+    .msg-card.troubleshoot { border-left-color: var(--orange); }
+    .msg-card.sat { border-left-color: #a855f7; }
+    .msg-head {
+      display: flex; justify-content: space-between; align-items: flex-start;
+      gap: 10px; flex-wrap: wrap; margin-bottom: 6px;
+    }
+    .msg-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+    .tag {
+      font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px;
+      padding: 2px 7px; border-radius: 6px; border: 1px solid transparent;
+    }
+    .tag-inst { background: rgba(56,189,248,0.16); color: #38bdf8; border-color: rgba(56,189,248,0.35); }
+    .tag-ts { background: rgba(249,115,22,0.16); color: #fb923c; border-color: rgba(249,115,22,0.35); }
+    .tag-cat { background: rgba(148,163,184,0.12); color: #cbd5e1; border-color: rgba(148,163,184,0.25); }
+    .tag-id { font-family: 'JetBrains Mono', monospace; background: rgba(16,185,129,0.15); color: #34d399; border-color: rgba(16,185,129,0.35); }
+    .tag-task { font-family: 'JetBrains Mono', monospace; background: rgba(168,85,247,0.18); color: #d8b4fe; border-color: rgba(168,85,247,0.4); }
+    .tag-res { background: rgba(34,197,94,0.16); color: #4ade80; border-color: rgba(34,197,94,0.35); }
+    .tag-unread { background: rgba(239,68,68,0.2); color: #fca5a5; border-color: rgba(239,68,68,0.5); }
+    .tag-ack { background: rgba(245,158,11,0.18); color: #fcd34d; border-color: rgba(245,158,11,0.45); }
+    .tag-solved { background: rgba(34,197,94,0.2); color: #86efac; border-color: rgba(34,197,94,0.45); }
+    .tag-staff { background: rgba(20,184,166,0.16); color: #5eead4; border-color: rgba(20,184,166,0.4); }
+    .sla-proof-line {
+      font-size: 11px; color: #cbd5e1; background: rgba(15,23,42,0.55);
+      border-left: 3px solid rgba(148,163,184,0.35); padding: 4px 8px; border-radius: 6px; margin-bottom: 6px;
+    }
+    .sla-proof-line.ack { border-left-color: #f59e0b; }
+    .sla-proof-line.solved { border-left-color: #22c55e; }
+    .sla-proof-line.unread { border-left-color: #ef4444; color: #fca5a5; }
+    .msg-body {
+      font-size: 14px; line-height: 1.48; color: #f8fafc; white-space: pre-wrap; word-break: break-word;
+      margin: 6px 0 8px;
+    }
+    .msg-foot {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      font-size: 11px; color: var(--muted);
+    }
+    .msg-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+    .msg-btns button { padding: 4px 10px; font-size: 11px; }
+
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(2, 6, 23, 0.78); backdrop-filter: blur(4px);
+      display: grid; place-items: center; z-index: 60; padding: 16px;
+    }
+    .modal {
+      width: 100%; max-width: 720px; max-height: 88vh; overflow: auto;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 18px;
+    }
+    .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .qr-box {
+      background: #fff; border-radius: 12px; padding: 14px; display: inline-block; margin: 10px auto;
+    }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); font-size: 12px; }
+    th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+    .banner-err {
+      background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.4);
+      color: #fca5a5; padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div id="waBrandBadge" class="brand-badge">WA</div>
+      <div>
+        <h1 id="waPageTitle">NGNC WhatsApp Operations</h1>
+        <p id="waPageSub">Installation &amp; Troubleshoot Live Inbox (Baileys + NGNC Classifier)</p>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="menuAllOps" class="chip active" onclick="switchTopMenu('relevant')">All WA Ops</button>
+      <button id="menuInstallOnly" class="chip" onclick="switchTopMenu('installation')">Installation Only</button>
+      <button id="menuTshootOnly" class="chip" style="border-color:rgba(249,115,22,0.45);color:#fb923c;" onclick="switchTopMenu('troubleshoot')">Troubleshoot Only</button>
+      <button id="menuSatOnly" class="chip" style="border-color:rgba(168,85,247,0.45);color:#c084fc;" onclick="switchTopMenu('sat')">SAT Only</button>
+      <span id="connPill" class="status-pill offline"><span class="dot"></span><span id="connText">Checking...</span></span>
+      <button id="btnQrModal" class="btn-green">Connect / QR</button>
+      <button id="btnGroupsModal" class="btn-primary">WhatsApp Groups (<span id="grpCount">0</span>)</button>
+      <button id="btnStaffModal" class="btn-primary">Staff &amp; Teams (<span id="staffCount">0</span>)</button>
+      <button id="btnNcssRulesModal" class="btn-primary" style="border-color:rgba(20,184,166,0.55);color:#2dd4bf;" title="Configure WhatsApp to NCSS Auto-Task, Reply Updates, ACK Assign & Done Close Filters">NCSS Auto-Filter</button>
+      <button id="btnSyncNow">Sync Groups</button>
+      <button id="btnLiveToggle" class="btn-green">Live 5s: ON</button>
+      <button onclick="window.location.href='/'">Main Dashboard</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="authNotice" class="banner-err hidden">
+      Authentication required. Please <a href="/" style="color:#38bdf8;font-weight:700;">sign in on the main dashboard</a> first.
+    </div>
+    <div id="toastBar" class="banner-err hidden" style="background:rgba(16,185,129,0.14);border-color:rgba(16,185,129,0.4);color:#6ee7b7;"></div>
+
+    <section class="kpi-grid">
+      <div class="kpi" style="cursor:pointer;" onclick="setAckFilter('unread')"><div class="kpi-lbl">Unread (Outside)</div><div class="kpi-val" id="kpiRelevant" style="color:#f87171;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="setAckFilter('acknowledged')"><div class="kpi-lbl">Acknowledged</div><div class="kpi-val" id="kpiAck" style="color:#fbbf24;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="setAckFilter('solved')"><div class="kpi-lbl">Solved</div><div class="kpi-val" id="kpiSolved" style="color:#4ade80;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="switchTopMenu('installation')"><div class="kpi-lbl">Install Unread</div><div class="kpi-val" id="kpiInstall" style="color:#34d399;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="switchTopMenu('troubleshoot')"><div class="kpi-lbl">T-Shoot Unread</div><div class="kpi-val" id="kpiTshoot" style="color:#fb923c;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="switchTopMenu('sat')"><div class="kpi-lbl">SAT Unread</div><div class="kpi-val" id="kpiSat" style="color:#c084fc;">0</div></div>
+      <div class="kpi"><div class="kpi-lbl">Needs Task Link</div><div class="kpi-val" id="kpiUnlinked" style="color:#38bdf8;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="document.getElementById('btnGroupsModal').click()"><div class="kpi-lbl">Tagged Groups</div><div class="kpi-val" id="kpiGroups" style="color:#c084fc;">0</div></div>
+    </section>
+
+    <section class="toolbar">
+      <button class="chip active" data-domain="relevant">Installation &amp; T-Shoot</button>
+      <button class="chip" data-domain="installation">Installation Only</button>
+      <button class="chip" data-domain="troubleshoot">Troubleshoot Only</button>
+      <button class="chip" data-domain="sat">SAT Only</button>
+      <button class="chip" data-domain="all">All Messages</button>
+
+      <select id="ackFilter" style="max-width:165px;" title="Staff Response Filter">
+        <option value="">All Statuses</option>
+        <option value="unread">Unread (No Staff Reply)</option>
+        <option value="acknowledged">Acknowledged (Waiting)</option>
+        <option value="solved">Solved</option>
+        <option value="open">All Open (Unread+Ack)</option>
+      </select>
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#cbd5e1;cursor:pointer;" title="Show only messages written by outside (non-staff) members">
+        <input type="checkbox" id="outsideOnly" checked> Outside-Staff Only
+      </label>
+
+      <select id="groupFilter" style="max-width:210px;">
+        <option value="">All Active Groups</option>
+      </select>
+      <select id="hoursFilter">
+        <option value="24">Last 24h</option>
+        <option value="72" selected>Last 72h</option>
+        <option value="168">Last 7 Days</option>
+        <option value="720">Last 30 Days</option>
+      </select>
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#cbd5e1;cursor:pointer;" title="Show only messages from tagged NGNC groups (e.g. SAT &amp; NGNC, Troubleshooting, Installation)">
+        <input type="checkbox" id="taggedOnly" checked> Tagged NGNC Groups Only
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#cbd5e1;cursor:pointer;">
+        <input type="checkbox" id="unlinkedOnly"> Unlinked Only
+      </label>
+      <input id="searchBox" placeholder="Search CR#, Client ID, sender, staff responder..." style="flex:1;min-width:200px;">
+      <button id="btnViewToggle" title="Toggle Cards / Database Table">Table View</button>
+      <button id="btnRefreshFeed" class="btn-primary">Refresh</button>
+    </section>
+
+    <section id="feedContainer" class="feed">
+      <div class="msg-card" style="text-align:center;color:var(--muted);padding:28px;">
+        Loading NGNC Installation &amp; Troubleshoot WhatsApp feed...
+      </div>
+    </section>
+  </main>
+
+  <!-- QR & Session Modal -->
+  <div id="qrModal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:500px;text-align:center;">
+      <div class="modal-head">
+        <h3>WhatsApp Device Linking</h3>
+        <button id="btnCloseQr">Close</button>
+      </div>
+      <p id="qrStatusDesc" style="font-size:12px;color:var(--muted);margin-bottom:10px;">
+        Link a specific NGNC WhatsApp number via 8-digit Pairing Code or QR scan
+      </p>
+
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;">
+        <input id="waTargetPhone" placeholder="Specific WhatsApp No. (e.g. 017XXXXXXXX)" style="flex:1;">
+        <button id="btnPairingCode" class="btn-primary">Link via Code</button>
+      </div>
+
+      <div id="pairingCodeBox" class="hidden" style="margin:10px auto 12px;padding:14px 16px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.4);border-radius:10px;">
+        <div style="font-size:11px;color:#94a3b8;margin-bottom:6px;">
+          WhatsApp on Phone &rarr; Linked Devices &rarr; Link a Device &rarr; <strong>Link with phone number instead</strong>:
+        </div>
+        <div id="pairingCodeText" style="font-family:'JetBrains Mono',monospace;font-size:26px;font-weight:800;letter-spacing:4px;color:#38bdf8;">---- ----</div>
+      </div>
+
+      <div id="qrImageWrap" class="hidden">
+        <div class="qr-box"><img id="qrImage" src="" alt="WhatsApp QR" style="width:264px;height:264px;display:block;image-rendering:pixelated;"></div>
+        <div id="qrFreshHint" style="font-size:11px;color:#94a3b8;margin-top:6px;">Open WhatsApp &rarr; Linked Devices &rarr; Link a Device &rarr; Scan QR</div>
+      </div>
+      <div id="qrEmptyMsg" style="padding:18px;color:#94a3b8;font-size:12px;">Enter your specific number above and click "Link via Code", or click "Connect / Generate QR".</div>
+      <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px;">
+        <button id="btnStartConnect" class="btn-green">Connect / Generate QR</button>
+        <button id="btnDisconnectSession" class="btn-amber">Disconnect</button>
+        <button id="btnLogoutSession" class="btn-danger">Unlink Device (Admin)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- WhatsApp Groups Modal -->
+  <div id="groupsModal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:1020px;">
+      <div class="modal-head">
+        <div>
+          <h3>WhatsApp Groups</h3>
+          <p style="font-size:11px;color:var(--muted);">Add, search, tag or remove NGNC Installation &amp; Troubleshoot groups</p>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button id="btnPruneGroups" class="btn-amber" title="Remove any untagged or unrelated groups">Keep Only Tagged</button>
+          <button id="btnReloadGroups" class="btn-primary">Load groups from WhatsApp</button>
+          <button id="btnCloseGroups">Close</button>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px;background:rgba(15,23,42,0.55);border:1px solid var(--border);border-radius:10px;margin-bottom:10px;">
+        <input id="newGroupJid" placeholder="WA Group ID (e.g. 120363227435886041@g.us)" style="flex:1.2;min-width:210px;">
+        <input id="newGroupTitle" placeholder="Title (e.g. NGNC(B2B,Infra)Installation)" style="flex:1;min-width:190px;">
+        <select id="newGroupTag" style="min-width:190px;">
+          <option value="both">Installation &amp; Troubleshoot</option>
+          <option value="installation">Installation Only</option>
+          <option value="troubleshoot">Troubleshoot Only</option>
+          <option value="sat">SAT Only</option>
+          <option value="unassigned">Auto-Detect Keywords</option>
+        </select>
+        <button id="btnAddGroup" class="btn-primary">Add</button>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+        <input id="groupModalSearch" placeholder="Search title or WA Group ID (e.g. ngnc)..." style="flex:1;min-width:220px;">
+        <select id="groupModalTagFilter">
+          <option value="all">All types</option>
+          <option value="ngnc_tagged">Tagged NGNC Only</option>
+          <option value="both">Installation &amp; Troubleshoot</option>
+          <option value="installation">Installation Only</option>
+          <option value="troubleshoot">Troubleshoot Only</option>
+          <option value="sat">SAT Only</option>
+          <option value="unassigned">Auto-Detect Keywords</option>
+          <option value="ignored">Ignored</option>
+        </select>
+        <span id="groupModalCount" style="font-size:12px;color:var(--muted);padding:0 6px;">0 of 0 groups</span>
+        <button id="btnClearGroupFilter">Clear</button>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>WA Group ID</th>
+            <th>Title</th>
+            <th>NGNC Tag / Type</th>
+            <th>Members</th>
+            <th>Msgs (Relevant)</th>
+            <th style="text-align:right;">Action</th>
+          </tr>
+        </thead>
+        <tbody id="groupsTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Staff & Teams Modal (Directory + Activity Report) -->
+  <div id="staffModal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:1100px;">
+      <div class="modal-head">
+        <div>
+          <h3>Staff &amp; Teams</h3>
+          <p style="font-size:11px;color:var(--muted);">NGNC-Engineer WhatsApp directory &amp; group activity attribution</p>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button id="btnStaffTabDir" class="chip active">Directory</button>
+          <button id="btnStaffTabRep" class="chip">Activity Report</button>
+          <button id="btnCloseStaff">Close</button>
+        </div>
+      </div>
+
+      <div id="staffDirPane">
+        <form id="staffForm" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px;background:rgba(15,23,42,0.55);border:1px solid var(--border);border-radius:10px;margin-bottom:10px;">
+          <input id="sfName" placeholder="Full name" required style="flex:1.2;min-width:170px;">
+          <input id="sfDesig" placeholder="Designation (e.g. SSE, AM)" style="width:140px;">
+          <input id="sfEmpCode" placeholder="Emp. code (L3T2429)" style="width:150px;">
+          <input id="sfPhone" placeholder="WhatsApp (017...)" required style="width:150px;">
+          <select id="sfTeam" style="min-width:165px;"></select>
+          <button type="submit" id="btnStaffSubmit" class="btn-primary">Add</button>
+          <button type="button" id="btnStaffCancel" class="hidden">Cancel</button>
+        </form>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+          <select id="staffTeamFilter" style="min-width:200px;">
+            <option value="">All teams</option>
+          </select>
+          <input id="staffSearchInput" placeholder="Search name, Emp. code, designation, phone..." style="flex:1;min-width:220px;">
+          <span id="staffShownCount" style="font-size:12px;color:var(--muted);">0 members</span>
+        </div>
+
+        <div id="staffGroupsContainer"></div>
+      </div>
+
+      <div id="staffRepPane" class="hidden">
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
+          <span style="font-size:12px;color:var(--muted);">Window:</span>
+          <select id="staffReportDays">
+            <option value="1">Last 1 day</option>
+            <option value="7" selected>Last 7 days</option>
+            <option value="14">Last 14 days</option>
+            <option value="30">Last 30 days</option>
+          </select>
+          <button id="btnRefreshStaffReport" class="btn-primary">Refresh</button>
+        </div>
+        <h4 style="font-size:13px;margin:8px 0 6px;">Who is talking in WhatsApp groups</h4>
+        <table>
+          <thead>
+            <tr><th>Name</th><th>Designation</th><th>Emp. code</th><th>Team</th><th>Messages</th><th>Groups</th><th>Last seen</th></tr>
+          </thead>
+          <tbody id="staffReportBody"></tbody>
+        </table>
+        <div id="staffUnmatchedWrap" class="hidden" style="margin-top:14px;">
+          <h4 style="font-size:13px;margin:8px 0 6px;">Unrecognised senders</h4>
+          <table>
+            <thead><tr><th>WhatsApp / JID</th><th>WA Push Name</th><th>Messages</th><th>Last seen</th><th style="text-align:right;">Quick Add</th></tr></thead>
+            <tbody id="staffUnmatchedBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- NCSS Auto-Task Filter Rules Modal -->
+  <div id="ncssRulesModal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:640px;">
+      <div class="modal-head">
+        <div>
+          <h3 style="color:#2dd4bf;">NCSS Auto-Task Filter Rules</h3>
+          <p style="font-size:11px;color:var(--muted);">Non-staff messages &rarr; NCSS Task &bull; Thread replies &rarr; Updates &bull; Staff ACK &rarr; Auto-Assign &bull; Staff Done &rarr; Auto-Close</p>
+        </div>
+        <button id="btnCloseNcssRules">Close</button>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <label style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:rgba(20,184,166,0.1);border:1px solid rgba(20,184,166,0.35);border-radius:10px;cursor:pointer;font-weight:700;color:#2dd4bf;">
+          <input type="checkbox" id="ruleNcssEnabled" checked>
+          Enable Automatic WhatsApp &rarr; NCSS Task Creation &amp; Sync
+        </label>
+
+        <div style="padding:10px 12px;background:rgba(15,23,42,0.55);border:1px solid var(--border);border-radius:10px;">
+          <div style="font-size:12px;font-weight:700;margin-bottom:8px;color:#e2e8f0;">Active WhatsApp Groups (Auto-Create NCSS Tasks on Non-Staff Messages)</div>
+          <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:12px;">
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+              <input type="checkbox" class="rule-group-tag" value="troubleshoot" checked> NGNC(B2B,Infra)Troubleshooting
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+              <input type="checkbox" class="rule-group-tag" value="installation" checked> NGNC(B2B,Infra)Installation
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+              <input type="checkbox" class="rule-group-tag" value="sat"> SAT &amp; NGNC
+            </label>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;background:rgba(15,23,42,0.55);border:1px solid var(--border);border-radius:10px;font-size:12px;">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input type="checkbox" id="ruleIgnoreNoise" checked>
+            Ignore non-staff noise / greetings (Hi, Salam, Thanks, Ok, stickers)
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input type="checkbox" id="ruleAutoReplyUpdates" checked>
+            Log all thread replies (staff &amp; non-staff) as NCSS Task Updates (never duplicate tasks)
+          </label>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label style="display:block;font-size:11px;color:var(--muted);margin-bottom:4px;font-weight:700;">STAFF AUTO-ASSIGN KEYWORDS (comma-separated)</label>
+            <input id="ruleAckKeywords" value="ack, acknowledge, acknowledged, tc, taking care, checking, on it, working on it" style="width:100%;">
+          </div>
+          <div>
+            <label style="display:block;font-size:11px;color:var(--muted);margin-bottom:4px;font-weight:700;">STAFF AUTO-CLOSE KEYWORDS (comma-separated)</label>
+            <input id="ruleDoneKeywords" value="done, solved, completed" style="width:100%;">
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+          <button type="button" id="btnCancelNcssRules">Cancel</button>
+          <button type="button" id="btnSaveNcssRules" class="btn-green">Save Filter Rules</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      domain: 'relevant',
+      live: true,
+      tableView: false,
+      timer: null,
+      qrTimer: null,
+      groups: [],
+      staff: [],
+      teams: [],
+      editStaffId: null,
+      lastMessages: [],
+    };
+
+    const currentUser = (() => {
+      try { return JSON.parse(localStorage.getItem('currentUser') || 'null'); } catch (_) { return null; }
+    })();
+
+    function showToast(msg, isErr = false) {
+      const el = document.getElementById('toastBar');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      el.style.background = isErr ? 'rgba(239,68,68,0.16)' : 'rgba(16,185,129,0.14)';
+      el.style.borderColor = isErr ? 'rgba(239,68,68,0.45)' : 'rgba(16,185,129,0.4)';
+      el.style.color = isErr ? '#fca5a5' : '#6ee7b7';
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.add('hidden'), 5000);
+    }
+
+    function esc(s) {
+      return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    async function loadStatus() {
+      try {
+        const res = await fetch('/api/whatsapp/status');
+        if (!res.ok) return;
+        const data = await res.json();
+        const b = data.bridge || {};
+        const st = data.stats || {};
+        document.getElementById('kpiRelevant').textContent = st.unread_count ?? st.today_relevant ?? 0;
+        document.getElementById('kpiAck').textContent = st.acknowledged_count ?? 0;
+        document.getElementById('kpiSolved').textContent = st.solved_count ?? 0;
+        document.getElementById('kpiInstall').textContent = st.unread_installation ?? st.today_installation ?? 0;
+        document.getElementById('kpiTshoot').textContent = st.unread_troubleshoot ?? st.today_troubleshoot ?? 0;
+        document.getElementById('kpiSat').textContent = st.unread_sat ?? st.today_sat ?? 0;
+        document.getElementById('kpiUnlinked').textContent = st.unlinked_actionable ?? 0;
+        document.getElementById('kpiGroups').textContent = `${st.tagged_groups ?? 0}/${st.total_groups ?? 0}`;
+        document.getElementById('grpCount').textContent = st.total_groups ?? 0;
+        document.getElementById('staffCount').textContent = st.active_staff ?? st.total_staff ?? 0;
+
+        const pill = document.getElementById('connPill');
+        const txt = document.getElementById('connText');
+        pill.className = 'status-pill ' + (b.status === 'connected' ? 'connected' : (b.status === 'connecting' ? 'connecting' : 'offline'));
+        if (b.status === 'connected') {
+          txt.textContent = `Connected${b.phone ? ' · +' + b.phone : ''}`;
+        } else if (b.status === 'connecting') {
+          txt.textContent = b.qrAvailable ? 'QR Ready — Scan to Link' : 'Connecting...';
+        } else if (b.status === 'bridge_offline') {
+          txt.textContent = 'Bridge Offline (Port 3050)';
+        } else {
+          txt.textContent = b.status || 'Disconnected';
+        }
+      } catch (_) {}
+    }
+
+    function setAckFilter(val) {
+      const sel = document.getElementById('ackFilter');
+      if (sel) sel.value = val || '';
+      if (val) document.getElementById('outsideOnly').checked = true;
+      loadMessages();
+    }
+
+    async function loadMessages() {
+      const chatJid = document.getElementById('groupFilter').value;
+      const hours = document.getElementById('hoursFilter').value;
+      const unlinked = document.getElementById('unlinkedOnly').checked ? '1' : '0';
+      const taggedOnly = document.getElementById('taggedOnly').checked ? '1' : '0';
+      const outsideOnly = document.getElementById('outsideOnly').checked ? '1' : '0';
+      const ackStatus = document.getElementById('ackFilter').value;
+      const q = document.getElementById('searchBox').value.trim();
+      const qs = new URLSearchParams({
+        domain: state.domain,
+        hours,
+        unlinked,
+        tagged_only: taggedOnly,
+        only_outside: outsideOnly,
+        limit: '150',
+      });
+      if (ackStatus) qs.set('ack_status', ackStatus);
+      if (chatJid) qs.set('chat_jid', chatJid);
+      if (q) qs.set('q', q);
+
+      const res = await fetch('/api/whatsapp/messages?' + qs.toString());
+      if (!res.ok) return;
+      const data = await res.json();
+      state.lastMessages = data.messages || [];
+      renderMessages(state.lastMessages);
+    }
+
+    async function setMsgAckStatus(msgId, status) {
+      let note = '';
+      if (status === 'solved') {
+        const entered = prompt('Optional resolution note (leave blank for "Solved by staff"):', '');
+        if (entered === null) return;
+        note = entered.trim();
+      }
+      const res = await fetch(`/api/whatsapp/messages/${msgId}/ack`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, note }),
+      });
+      if (!res.ok) {
+        showToast('Failed to update status', true);
+        return;
+      }
+      showToast(`Message #${msgId} marked as ${status.toUpperCase()}`);
+      loadStatus();
+      loadMessages();
+    }
+
+    function renderSlaInfo(m) {
+      const st = String(m.ack_status || (m.is_staff_sender ? 'staff_msg' : 'unread')).toLowerCase();
+      if (m.is_staff_sender || st === 'staff_msg') {
+        return {
+          badge: '<span class="tag tag-staff">STAFF MSG</span>',
+          proof: '',
+          st,
+        };
+      }
+      if (st === 'solved') {
+        const note = m.solve_note ? ` — "${esc(String(m.solve_note).slice(0, 120))}"` : '';
+        return {
+          badge: '<span class="tag tag-solved">SOLVED</span>',
+          proof: `<div class="sla-proof-line solved">Solved by <strong>${esc(m.solved_by || m.acked_by || 'Staff')}</strong>${note} <span style="color:var(--muted);">(${esc(m.solved_at || '')})</span></div>`,
+          st,
+        };
+      }
+      if (st === 'acknowledged') {
+        const via = m.ack_type === 'reaction' ? 'reacted' : (m.ack_type === 'manual' ? 'acked manually' : 'replied');
+        const note = m.ack_note ? ` — "${esc(String(m.ack_note).slice(0, 120))}"` : '';
+        return {
+          badge: '<span class="tag tag-ack">ACKNOWLEDGED</span>',
+          proof: `<div class="sla-proof-line ack">Acknowledged: <strong>${esc(m.acked_by || 'Staff')}</strong> ${via}${note} <span style="color:var(--muted);">(${esc(m.acked_at || '')})</span> &bull; Waiting for "solved" / "done"</div>`,
+          st,
+        };
+      }
+      return {
+        badge: '<span class="tag tag-unread">UNREAD</span>',
+        proof: '<div class="sla-proof-line unread">Unanswered outside-staff request — waiting for staff reaction or reply</div>',
+        st,
+      };
+    }
+
+    function renderMessages(list) {
+      const el = document.getElementById('feedContainer');
+      if (!list.length) {
+        el.innerHTML = `<div class="msg-card" style="text-align:center;color:var(--muted);padding:28px;">
+          No matching NGNC WhatsApp messages in this filter window.
+        </div>`;
+        return;
+      }
+
+      if (state.tableView) {
+        const rowsHtml = list.map((m) => {
+          const sla = renderSlaInfo(m);
+          const domLbl = m.ngnc_domain === 'installation' ? 'INSTALL' : (m.ngnc_domain === 'troubleshoot' ? 'TSHOOT' : (m.ngnc_domain === 'sat' ? 'SAT' : String(m.group_tag || 'GENERAL').toUpperCase()));
+          const dispName = m.staff_name || m.sender_name || m.sender_phone || 'Member';
+          const proofTxt = m.is_staff_sender
+            ? 'Staff post'
+            : (sla.st === 'solved'
+                ? `Solved by ${esc(m.solved_by || 'Staff')} (${esc(m.solved_at || '')})`
+                : (sla.st === 'acknowledged'
+                    ? `${esc(m.acked_by || 'Staff')} (${esc(m.ack_type || 'reply')}) ${esc(m.acked_at || '')}`
+                    : 'No staff reaction/reply yet'));
+          const btns = [
+            !m.linked_task_id ? `<button class="btn-green" onclick="createTaskFromMsg(${m.id}, 'In Progress')">+Task</button>` : `<span class="tag tag-task">${esc(m.linked_task_id)}</span>`,
+            !m.is_staff_sender && sla.st === 'unread' ? `<button onclick="setMsgAckStatus(${m.id}, 'acknowledged')">Ack</button>` : '',
+            !m.is_staff_sender && sla.st !== 'solved' ? `<button class="btn-green" onclick="setMsgAckStatus(${m.id}, 'solved')">Solved</button>` : '',
+            `<button onclick="replyToWa('${esc(m.chat_jid)}', '${esc(m.chat_title)}', ${m.id})">Reply</button>`,
+          ].join(' ');
+          return `<tr>
+            <td style="white-space:nowrap;">${esc(m.created_at)}</td>
+            <td><strong>${esc(domLbl)}</strong><br><span style="color:var(--muted);">${esc(m.chat_title)}</span></td>
+            <td><strong>${esc(dispName)}</strong><br><span style="color:var(--muted);">${esc(m.sender_phone || '')}</span></td>
+            <td style="max-width:340px;white-space:pre-wrap;word-break:break-word;">${esc(m.body)}</td>
+            <td>${sla.badge}<br><span style="font-size:11px;color:var(--muted);">${proofTxt}</span></td>
+            <td><div style="display:flex;gap:4px;flex-wrap:wrap;">${btns}</div></td>
+          </tr>`;
+        }).join('');
+        el.innerHTML = `<div class="msg-card" style="overflow:auto;padding:8px 12px;">
+          <table>
+            <thead><tr><th>Time</th><th>Channel / Group</th><th>Sender</th><th>Message</th><th>Status &amp; Staff SLA</th><th>Actions</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>`;
+        return;
+      }
+
+      el.innerHTML = list.map((m) => {
+        const isInst = m.ngnc_domain === 'installation';
+        const domBadge = isInst
+          ? `<span class="tag tag-inst">INSTALLATION</span>`
+          : (m.ngnc_domain === 'troubleshoot'
+              ? `<span class="tag tag-ts">TROUBLESHOOT</span>`
+              : (m.ngnc_domain === 'sat'
+                  ? `<span class="tag tag-task">SAT</span>`
+                  : `<span class="tag tag-cat">GENERAL</span>`));
+        const sla = renderSlaInfo(m);
+        const idsHtml = (m.extracted_ids || []).map((id) => `<span class="tag tag-id">ID: ${esc(id)}</span>`).join(' ');
+        const meta = m.extracted_meta || {};
+        const metaHtml = [
+          meta.vlan ? `<span class="tag tag-cat">VLAN ${esc(meta.vlan)}</span>` : '',
+          meta.device ? `<span class="tag tag-cat">${esc(meta.device)}</span>` : '',
+          meta.power ? `<span class="tag tag-cat">${esc(meta.power)}</span>` : '',
+        ].join(' ');
+        const resHtml = m.is_resolution ? `<span class="tag tag-res">Solved/Update</span>` : '';
+        const linkedHtml = m.linked_task_id
+          ? `<span class="tag tag-task">Linked: ${esc(m.linked_task_id)}</span>`
+          : `<button class="btn-green" onclick="createTaskFromMsg(${m.id}, 'In Progress')">+ Start Task</button>
+             <button onclick="createTaskFromMsg(${m.id}, 'Pending')">+ Pending</button>`;
+        const ackButtons = m.is_staff_sender
+          ? ''
+          : `${sla.st === 'unread' ? `<button style="border-color:rgba(245,158,11,0.5);color:#fcd34d;" onclick="setMsgAckStatus(${m.id}, 'acknowledged')">Acknowledge</button>` : ''}
+             ${sla.st !== 'solved' ? `<button class="btn-green" onclick="setMsgAckStatus(${m.id}, 'solved')">Mark Solved</button>` : ''}`;
+        const staffBadge = m.staff_name
+          ? ` <span class="tag tag-cat" style="background:rgba(16,185,129,0.14);border-color:rgba(16,185,129,0.4);color:#6ee7b7;">${esc(m.staff_designation || 'Staff')}${m.staff_emp_code ? ' · ' + esc(m.staff_emp_code) : ''}</span>`
+          : '';
+        const dispName = m.staff_name || m.sender_name || m.sender_phone || 'Member';
+        const who = m.direction === 'out'
+          ? `You -> ${esc(m.chat_title)}`
+          : `${esc(dispName)}${m.sender_phone ? ' (' + esc(m.sender_phone) + ')' : ''}${staffBadge}`;
+        return `
+          <article class="msg-card ${esc(m.ngnc_domain)}">
+            <div class="msg-head">
+              <div class="msg-meta">
+                ${sla.badge}
+                ${domBadge}
+                <span class="tag tag-cat">${esc(m.category_label || m.issue_category)}</span>
+                <strong style="color:#e2e8f0;">${esc(m.chat_title)}</strong>
+                ${idsHtml} ${metaHtml} ${resHtml}
+              </div>
+              <span style="font-size:11px;color:var(--muted);">${esc(m.created_at)}</span>
+            </div>
+            <div class="msg-body">${esc(m.body)}</div>
+            ${sla.proof}
+            <div class="msg-foot">
+              <span>From: <strong style="color:#cbd5e1;">${who}</strong></span>
+              <div class="msg-btns">
+                ${ackButtons}
+                ${linkedHtml}
+                <button onclick="replyToWa('${esc(m.chat_jid)}', '${esc(m.chat_title)}', ${m.id})">Reply in WA</button>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    async function createTaskFromMsg(msgId, status) {
+      const owner = currentUser?.name || '';
+      const res = await fetch(`/api/whatsapp/messages/${msgId}/create-task`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ owner, status }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(data.message || 'Failed to create task', true);
+        return;
+      }
+      const tid = data.task ? data.task.id : data.task_id;
+      showToast(`NGNC Task ${tid} (${status}) created and linked!`);
+      loadMessages();
+      loadStatus();
+    }
+
+    async function replyToWa(jid, title, replyMsgId = null) {
+      const text = prompt(`Reply to WhatsApp chat "${title}":`);
+      if (!text || !text.trim()) return;
+      const payload = { jid, text: text.trim() };
+      if (replyMsgId) payload.reply_to_msg_id = replyMsgId;
+      const res = await fetch('/api/whatsapp/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(data.error || data.message || 'Send failed', true);
+        return;
+      }
+      showToast(`Sent reply to ${title}`);
+      loadStatus();
+      loadMessages();
+    }
+
+    function renderGroupsTable() {
+      const q = (document.getElementById('groupModalSearch').value || '').trim().toLowerCase();
+      const tagF = document.getElementById('groupModalTagFilter').value;
+      const all = state.groups || [];
+      const filtered = all.filter((g) => {
+        if (q) {
+          const hay = `${g.title || ''} ${g.jid || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        if (tagF === 'ngnc_tagged') {
+          return ['both', 'installation', 'troubleshoot', 'sat'].includes(g.group_tag);
+        }
+        if (tagF !== 'all' && g.group_tag !== tagF) return false;
+        return true;
+      });
+      document.getElementById('groupModalCount').textContent = `${filtered.length} of ${all.length} groups`;
+      const tbody = document.getElementById('groupsTableBody');
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:18px;">No WhatsApp groups match your filter.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = filtered.map((g) => `
+        <tr>
+          <td><span style="display:inline-block;padding:2px 8px;border-radius:999px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.3);color:#38bdf8;font-size:11px;font-family:monospace;">${esc(g.jid)}</span></td>
+          <td><strong>${esc(g.title)}</strong></td>
+          <td>
+            <select onchange="tagGroup('${esc(g.jid)}', this.value)">
+              <option value="both" ${g.group_tag === 'both' ? 'selected' : ''}>Installation &amp; Troubleshoot</option>
+              <option value="installation" ${g.group_tag === 'installation' ? 'selected' : ''}>Installation Only</option>
+              <option value="troubleshoot" ${g.group_tag === 'troubleshoot' ? 'selected' : ''}>Troubleshoot Only</option>
+              <option value="sat" ${g.group_tag === 'sat' ? 'selected' : ''}>SAT Only</option>
+              <option value="unassigned" ${g.group_tag === 'unassigned' ? 'selected' : ''}>Auto-Detect Keywords</option>
+              <option value="ignored" ${g.group_tag === 'ignored' ? 'selected' : ''}>Ignore Group</option>
+            </select>
+          </td>
+          <td>${g.participants_count || 0}</td>
+          <td>${g.total_messages || 0} (<span style="color:#38bdf8;">${g.relevant_messages || 0}</span>)</td>
+          <td style="text-align:right;">
+            <button class="btn-danger" onclick="deleteGroup('${esc(g.jid)}', '${esc(g.title)}')">Delete</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    async function loadGroups(refresh = false) {
+      const res = await fetch(`/api/whatsapp/groups?refresh=${refresh ? '1' : '0'}`);
+      const data = await res.json();
+      state.groups = data.groups || [];
+      if (data.bridge_error && refresh) showToast(data.bridge_error, true);
+
+      const sel = document.getElementById('groupFilter');
+      const cur = sel.value;
+      sel.innerHTML = `<option value="">All Active Groups</option>` + state.groups
+        .filter((g) => g.group_tag !== 'ignored')
+        .map((g) => `<option value="${esc(g.jid)}">${esc(g.title)} [${esc(g.group_tag)}]</option>`)
+        .join('');
+      sel.value = cur;
+      renderGroupsTable();
+    }
+
+    async function addGroup() {
+      const jidInput = document.getElementById('newGroupJid');
+      const titleInput = document.getElementById('newGroupTitle');
+      const tagSelect = document.getElementById('newGroupTag');
+      const jid = jidInput.value.trim();
+      const title = titleInput.value.trim();
+      const group_tag = tagSelect.value;
+      if (!jid) {
+        showToast('Enter a WA Group ID (e.g. 120363227435886041@g.us)', true);
+        return;
+      }
+      const res = await fetch('/api/whatsapp/groups/add', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jid, title, group_tag }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(data.message || 'Failed to add group', true);
+        return;
+      }
+      jidInput.value = '';
+      titleInput.value = '';
+      showToast(`Added group "${data.title || data.jid}" (${data.group_tag})`);
+      await loadGroups(false);
+      await loadMessages();
+      await loadStatus();
+    }
+
+    async function deleteGroup(jid, title) {
+      if (!confirm(`Remove WhatsApp group "${title || jid}" (${jid}) from NGNC Dashboard?`)) return;
+      const res = await fetch(`/api/whatsapp/groups/${encodeURIComponent(jid)}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(data.message || 'Delete failed', true);
+        return;
+      }
+      showToast(`Deleted group "${title || jid}"`);
+      await loadGroups(false);
+      await loadMessages();
+      await loadStatus();
+    }
+
+    async function tagGroup(jid, group_tag) {
+      const res = await fetch('/api/whatsapp/groups/tag', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jid, group_tag }),
+      });
+      if (res.ok) {
+        showToast(`Group updated to "${group_tag}"`);
+        loadGroups(false);
+        loadMessages();
+        loadStatus();
+      }
+    }
+
+    async function pollQr() {
+      const wrap = document.getElementById('qrImageWrap');
+      const empty = document.getElementById('qrEmptyMsg');
+      const pBox = document.getElementById('pairingCodeBox');
+      try {
+        const res = await fetch('/api/whatsapp/qr');
+        const data = await res.json();
+        if (!res.ok) {
+          wrap.classList.add('hidden');
+          pBox.classList.add('hidden');
+          empty.classList.remove('hidden');
+          empty.textContent = data.message || data.error || `Error (${res.status})`;
+          return;
+        }
+        if (data.status === 'connected') {
+          wrap.classList.add('hidden');
+          pBox.classList.add('hidden');
+          empty.classList.remove('hidden');
+          empty.textContent = `WhatsApp Web is connected${data.phone ? ' (+' + data.phone + ')' : ''} and receiving live messages!`;
+          loadStatus();
+          return;
+        }
+        if (data.status === 'connecting' && data.pairingCode) {
+          wrap.classList.add('hidden');
+          empty.classList.add('hidden');
+          pBox.classList.remove('hidden');
+          document.getElementById('pairingCodeText').textContent = data.pairingCode;
+          return;
+        }
+        pBox.classList.add('hidden');
+        if (data.status === 'connecting' && data.qr) {
+          document.getElementById('qrImage').src = data.qr;
+          wrap.classList.remove('hidden');
+          empty.classList.add('hidden');
+          if (data.generated_at) {
+            const t = new Date(data.generated_at).toLocaleTimeString();
+            document.getElementById('qrFreshHint').textContent = `Active QR (${t})${data.targetPhone ? ' · Locked to +' + data.targetPhone : ''} — Scan in WhatsApp -> Linked Devices`;
+          }
+          return;
+        }
+        wrap.classList.add('hidden');
+        empty.classList.remove('hidden');
+        if (data.lastError) {
+          empty.textContent = `WhatsApp notice: ${data.lastError}`;
+        } else if (data.status === 'connecting') {
+          empty.textContent = 'Generating WhatsApp QR / handshake... please wait a moment.';
+        } else {
+          empty.textContent = 'Enter your specific number and click "Link via Code", or click "Connect / Generate QR".';
+        }
+      } catch (err) {
+        wrap.classList.add('hidden');
+        empty.classList.remove('hidden');
+        empty.textContent = `Bridge check failed: ${err.message || err}`;
+      }
+    }
+
+    async function triggerWaConnect() {
+      const empty = document.getElementById('qrEmptyMsg');
+      const targetPhone = (document.getElementById('waTargetPhone').value || '').trim();
+      if (targetPhone) localStorage.setItem('wa_target_phone', targetPhone);
+      else localStorage.removeItem('wa_target_phone');
+      document.getElementById('qrImageWrap').classList.add('hidden');
+      document.getElementById('pairingCodeBox').classList.add('hidden');
+      empty.classList.remove('hidden');
+      empty.textContent = 'Generating fresh WhatsApp QR code...';
+      try {
+        const res = await fetch('/api/whatsapp/connect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ target_phone: targetPhone }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          const msg = data.message || data.error || `Connect failed (${res.status})`;
+          empty.textContent = msg;
+          showToast(msg, true);
+          return;
+        }
+        setTimeout(pollQr, 900);
+        setTimeout(pollQr, 2200);
+        setTimeout(pollQr, 4000);
+        loadStatus();
+      } catch (err) {
+        const msg = err.message || 'Failed to contact WhatsApp bridge';
+        empty.textContent = msg;
+        showToast(msg, true);
+      }
+    }
+
+    async function triggerPairingCode() {
+      const phone = (document.getElementById('waTargetPhone').value || '').trim();
+      if (!phone) {
+        showToast('Enter the specific WhatsApp phone number first (e.g. 017XXXXXXXX).', true);
+        document.getElementById('waTargetPhone').focus();
+        return;
+      }
+      localStorage.setItem('wa_target_phone', phone);
+      const empty = document.getElementById('qrEmptyMsg');
+      document.getElementById('qrImageWrap').classList.add('hidden');
+      document.getElementById('pairingCodeBox').classList.add('hidden');
+      empty.classList.remove('hidden');
+      empty.textContent = `Requesting 8-digit pairing code for ${phone}...`;
+      try {
+        const res = await fetch('/api/whatsapp/pairing-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok || !data.pairing_code) {
+          const msg = data.message || data.error || data.lastError || `Pairing failed (${res.status})`;
+          empty.textContent = msg;
+          showToast(msg, true);
+          return;
+        }
+        empty.classList.add('hidden');
+        document.getElementById('pairingCodeBox').classList.remove('hidden');
+        document.getElementById('pairingCodeText').textContent = data.pairing_code;
+        showToast(`Pairing code ready for +${data.phone}: ${data.pairing_code}`);
+      } catch (err) {
+        empty.textContent = err.message || 'Pairing request failed';
+        showToast(empty.textContent, true);
+      }
+    }
+
+    function switchTopMenu(domainKey, updateUrl = true) {
+      const valid = ['relevant', 'installation', 'troubleshoot', 'sat', 'all'].includes(domainKey) ? domainKey : 'relevant';
+      state.domain = valid;
+      document.querySelectorAll('.chip[data-domain]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.domain === valid);
+      });
+      const mAll = document.getElementById('menuAllOps');
+      const mInst = document.getElementById('menuInstallOnly');
+      const mTs = document.getElementById('menuTshootOnly');
+      const mSat = document.getElementById('menuSatOnly');
+      if (mAll && mInst && mTs && mSat) {
+        mAll.classList.toggle('active', valid === 'relevant' || valid === 'all');
+        mInst.classList.toggle('active', valid === 'installation');
+        mTs.classList.toggle('active', valid === 'troubleshoot');
+        mSat.classList.toggle('active', valid === 'sat');
+        mTs.style.background = valid === 'troubleshoot' ? '#ea580c' : '';
+        mTs.style.color = valid === 'troubleshoot' ? '#fff' : '#fb923c';
+        mSat.style.background = valid === 'sat' ? '#9333ea' : '';
+        mSat.style.color = valid === 'sat' ? '#fff' : '#c084fc';
+      }
+      const titleEl = document.getElementById('waPageTitle');
+      const subEl = document.getElementById('waPageSub');
+      const badgeEl = document.getElementById('waBrandBadge');
+      if (valid === 'troubleshoot') {
+        titleEl.textContent = 'NGNC WhatsApp — Troubleshoot Only';
+        subEl.textContent = 'Dedicated NGNC Troubleshoot Live Inbox (LOS, Down, Slow, Ping, OLT Alerts)';
+        badgeEl.textContent = 'TS';
+        badgeEl.style.background = 'linear-gradient(135deg, #f97316, #dc2626)';
+      } else if (valid === 'installation') {
+        titleEl.textContent = 'NGNC WhatsApp — Installation Only';
+        subEl.textContent = 'Dedicated NGNC Installation Live Inbox (New Link, Shifting, OLT Config)';
+        badgeEl.textContent = 'IN';
+        badgeEl.style.background = 'linear-gradient(135deg, #38bdf8, #0284c7)';
+      } else if (valid === 'sat') {
+        titleEl.textContent = 'NGNC WhatsApp — SAT Only';
+        subEl.textContent = 'Dedicated SAT & NGNC Operations Live Inbox';
+        badgeEl.textContent = 'SAT';
+        badgeEl.style.background = 'linear-gradient(135deg, #a855f7, #7e22ce)';
+      } else {
+        titleEl.textContent = 'NGNC WhatsApp Operations';
+        subEl.textContent = 'Installation & Troubleshoot Live Inbox (Baileys + NGNC Classifier)';
+        badgeEl.textContent = 'WA';
+        badgeEl.style.background = '';
+      }
+      if (updateUrl && window.history && window.history.replaceState) {
+        const u = new URL(window.location.href);
+        if (valid === 'relevant') u.searchParams.delete('domain');
+        else u.searchParams.set('domain', valid);
+        const resetPath = u.pathname === '/whatsapp/troubleshoot' || u.pathname === '/whatsapp/installation' || u.pathname === '/whatsapp/sat';
+        window.history.replaceState({}, '', resetPath ? `/whatsapp/${u.search}` : u.toString());
+      }
+      loadMessages();
+    }
+
+    document.querySelectorAll('.chip[data-domain]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        switchTopMenu(btn.dataset.domain);
+      });
+    });
+
+    const savedTaggedOnly = localStorage.getItem('wa_tagged_only');
+    if (savedTaggedOnly !== null) {
+      document.getElementById('taggedOnly').checked = savedTaggedOnly === '1';
+    }
+    document.getElementById('taggedOnly').addEventListener('change', (e) => {
+      localStorage.setItem('wa_tagged_only', e.target.checked ? '1' : '0');
+      loadMessages();
+    });
+    document.getElementById('groupFilter').addEventListener('change', loadMessages);
+    document.getElementById('hoursFilter').addEventListener('change', loadMessages);
+    document.getElementById('unlinkedOnly').addEventListener('change', loadMessages);
+    document.getElementById('ackFilter').addEventListener('change', loadMessages);
+    document.getElementById('outsideOnly').addEventListener('change', loadMessages);
+    document.getElementById('btnViewToggle').addEventListener('click', (e) => {
+      state.tableView = !state.tableView;
+      e.target.textContent = state.tableView ? 'Card View' : 'Table View';
+      renderMessages(state.lastMessages);
+    });
+    document.getElementById('btnAddGroup').addEventListener('click', addGroup);
+    document.getElementById('groupModalSearch').addEventListener('input', renderGroupsTable);
+    document.getElementById('groupModalTagFilter').addEventListener('change', renderGroupsTable);
+    document.getElementById('btnClearGroupFilter').addEventListener('click', () => {
+      document.getElementById('groupModalSearch').value = '';
+      document.getElementById('groupModalTagFilter').value = 'all';
+      renderGroupsTable();
+    });
+    document.getElementById('searchBox').addEventListener('input', () => {
+      clearTimeout(state._s);
+      state._s = setTimeout(loadMessages, 250);
+    });
+    document.getElementById('btnRefreshFeed').addEventListener('click', () => { loadStatus(); loadMessages(); });
+    document.getElementById('btnSyncNow').addEventListener('click', async () => {
+      await fetch('/api/whatsapp/sync', { method: 'POST' });
+      await loadGroups(true);
+      await loadStatus();
+      showToast('Groups synced from WhatsApp.');
+    });
+
+    document.getElementById('btnLiveToggle').addEventListener('click', (e) => {
+      state.live = !state.live;
+      e.target.textContent = `Live 5s: ${state.live ? 'ON' : 'OFF'}`;
+      e.target.className = state.live ? 'btn-green' : '';
+    });
+
+    document.getElementById('btnQrModal').addEventListener('click', async () => {
+      const savedPhone = localStorage.getItem('wa_target_phone');
+      if (savedPhone && !document.getElementById('waTargetPhone').value) {
+        document.getElementById('waTargetPhone').value = savedPhone;
+      }
+      document.getElementById('qrModal').classList.remove('hidden');
+      await pollQr();
+      try {
+        const sr = await fetch('/api/whatsapp/qr');
+        const qd = sr.ok ? await sr.json() : {};
+        const st = qd?.status || 'disconnected';
+        const qrAgeMs = qd?.generated_at ? (Date.now() - Date.parse(qd.generated_at)) : 999999;
+        if (st !== 'connected' && (!qd?.qr || qrAgeMs > 12000) && !qd?.pairingCode) {
+          triggerWaConnect();
+        }
+      } catch (_) {}
+      clearInterval(state.qrTimer);
+      state.qrTimer = setInterval(pollQr, 1000);
+    });
+    document.getElementById('btnCloseQr').addEventListener('click', () => {
+      document.getElementById('qrModal').classList.add('hidden');
+      clearInterval(state.qrTimer);
+    });
+    document.getElementById('btnStartConnect').addEventListener('click', triggerWaConnect);
+    document.getElementById('btnPairingCode').addEventListener('click', triggerPairingCode);
+    document.getElementById('btnDisconnectSession').addEventListener('click', async () => {
+      await fetch('/api/whatsapp/disconnect', { method: 'POST' });
+      loadStatus();
+    });
+    document.getElementById('btnLogoutSession').addEventListener('click', async () => {
+      if (!confirm('Unlink WhatsApp Web session? You will need to re-scan QR code.')) return;
+      const r = await fetch('/api/whatsapp/logout', { method: 'POST' });
+      const d = await r.json();
+      if (!r.ok) showToast(d.message || d.error || 'Logout failed', true);
+      else showToast('Device unlinked.');
+      loadStatus();
+      pollQr();
+    });
+
+    document.getElementById('btnGroupsModal').addEventListener('click', () => {
+      document.getElementById('groupsModal').classList.remove('hidden');
+      loadGroups(false);
+    });
+    document.getElementById('btnReloadGroups').addEventListener('click', () => loadGroups(true));
+    document.getElementById('btnPruneGroups').addEventListener('click', async () => {
+      if (!confirm('Remove all untagged/unrelated groups and keep only your tagged NGNC groups?')) return;
+      const res = await fetch('/api/whatsapp/groups/prune', { method: 'POST' });
+      const d = await res.json();
+      if (res.ok && d.ok) {
+        showToast(`Removed ${d.removed || 0} unrelated group(s); keeping tagged NGNC groups only.`);
+        await loadGroups(false);
+        await loadMessages();
+        await loadStatus();
+      }
+    });
+    document.getElementById('btnCloseGroups').addEventListener('click', () => {
+      document.getElementById('groupsModal').classList.add('hidden');
+    });
+
+    async function loadStaff() {
+      const res = await fetch('/api/whatsapp/staff');
+      if (!res.ok) return;
+      const data = await res.json();
+      state.teams = data.teams || [];
+      state.staff = data.staff || [];
+
+      const sfTeam = document.getElementById('sfTeam');
+      const curSf = sfTeam.value || 'ngnc_engineer';
+      sfTeam.innerHTML = state.teams.map((t) => `<option value="${esc(t.slug)}">${esc(t.name)}</option>`).join('');
+      if ([...sfTeam.options].some((o) => o.value === curSf)) sfTeam.value = curSf;
+
+      const fSel = document.getElementById('staffTeamFilter');
+      const curF = fSel.value;
+      fSel.innerHTML = `<option value="">All teams (${state.staff.length})</option>` + state.teams
+        .map((t) => `<option value="${esc(t.slug)}">${esc(t.name)} (${t.total_count})</option>`)
+        .join('');
+      fSel.value = curF;
+
+      renderStaffDirectory();
+    }
+
+    function renderStaffDirectory() {
+      const teamF = document.getElementById('staffTeamFilter').value;
+      const q = (document.getElementById('staffSearchInput').value || '').trim().toLowerCase();
+      const filtered = (state.staff || []).filter((s) => {
+        if (teamF && s.team_slug !== teamF) return false;
+        if (q) {
+          const hay = `${s.name || ''} ${s.designation || ''} ${s.employee_code || ''} ${s.phone || ''} ${s.phone_digits || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      document.getElementById('staffShownCount').textContent = `${filtered.length} of ${state.staff.length} members`;
+
+      const container = document.getElementById('staffGroupsContainer');
+      if (!filtered.length) {
+        container.innerHTML = `<div style="text-align:center;color:var(--muted);padding:18px;">No staff members match this filter.</div>`;
+        return;
+      }
+      const grouped = new Map();
+      for (const s of filtered) {
+        const k = s.team_name || s.team_slug || 'Other';
+        if (!grouped.has(k)) grouped.set(k, []);
+        grouped.get(k).push(s);
+      }
+      let html = '';
+      for (const [teamName, members] of grouped.entries()) {
+        html += `
+          <div style="margin-bottom:16px;">
+            <div style="font-size:13px;font-weight:700;margin:6px 0 8px;color:#f8fafc;">
+              ${esc(teamName)} <span style="color:var(--muted);font-weight:500;">(${members.length})</span>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Designation</th>
+                  <th>Emp. code</th>
+                  <th>WhatsApp</th>
+                  <th>Status</th>
+                  <th style="text-align:right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${members.map((s) => `
+                  <tr style="opacity:${s.is_active ? '1' : '0.5'};">
+                    <td><strong>${esc(s.name)}</strong></td>
+                    <td>${esc(s.designation || '-')}</td>
+                    <td><span style="display:inline-block;padding:2px 7px;border-radius:999px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.28);color:#38bdf8;font-size:11px;font-family:monospace;">${esc(s.employee_code || '-')}</span></td>
+                    <td><span style="display:inline-block;padding:2px 7px;border-radius:999px;background:rgba(148,163,184,0.12);border:1px solid rgba(148,163,184,0.25);color:#cbd5e1;font-size:11px;font-family:monospace;">${esc(s.phone_digits)}</span></td>
+                    <td>
+                      <span class="tag" style="${s.is_active ? 'background:rgba(16,185,129,0.15);border:1px solid rgba(16,185,129,0.4);color:#34d399;' : 'background:rgba(148,163,184,0.15);border:1px solid rgba(148,163,184,0.35);color:#94a3b8;'}">
+                        ${s.is_active ? 'active' : 'inactive'}
+                      </span>
+                    </td>
+                    <td style="text-align:right;white-space:nowrap;">
+                      <button class="btn-primary" onclick="editStaffMember(${s.id})">Edit</button>
+                      <button class="${s.is_active ? 'btn-amber' : 'btn-green'}" onclick="toggleStaffActive(${s.id}, ${s.is_active ? 'false' : 'true'})">${s.is_active ? 'Deactivate' : 'Activate'}</button>
+                      <button class="btn-danger" onclick="deleteStaffMember(${s.id}, '${esc(s.name)}')">Delete</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        `;
+      }
+      container.innerHTML = html;
+    }
+
+    function resetStaffForm() {
+      state.editStaffId = null;
+      document.getElementById('sfName').value = '';
+      document.getElementById('sfDesig').value = '';
+      document.getElementById('sfEmpCode').value = '';
+      document.getElementById('sfPhone').value = '';
+      document.getElementById('btnStaffSubmit').textContent = 'Add';
+      document.getElementById('btnStaffCancel').classList.add('hidden');
+    }
+
+    function editStaffMember(id) {
+      const s = (state.staff || []).find((x) => x.id === id);
+      if (!s) return;
+      state.editStaffId = id;
+      document.getElementById('sfName').value = s.name || '';
+      document.getElementById('sfDesig').value = s.designation || '';
+      document.getElementById('sfEmpCode').value = s.employee_code || '';
+      document.getElementById('sfPhone').value = s.phone || s.phone_digits || '';
+      document.getElementById('sfTeam').value = s.team_slug || 'ngnc_engineer';
+      document.getElementById('btnStaffSubmit').textContent = 'Save';
+      document.getElementById('btnStaffCancel').classList.remove('hidden');
+      document.getElementById('btnStaffTabDir').click();
+      document.getElementById('sfName').focus();
+    }
+
+    async function toggleStaffActive(id, newActive) {
+      const res = await fetch(`/api/whatsapp/staff/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_active: newActive }),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.ok) {
+        showToast(d.message || 'Status update failed', true);
+        return;
+      }
+      showToast(`${d.member.name} marked ${newActive ? 'active' : 'inactive'}`);
+      await loadStaff();
+      await loadStatus();
+    }
+
+    async function deleteStaffMember(id, name) {
+      if (!confirm(`Remove "${name}" from Staff & Teams directory?`)) return;
+      const res = await fetch(`/api/whatsapp/staff/${id}`, { method: 'DELETE' });
+      const d = await res.json();
+      if (!res.ok || !d.ok) {
+        showToast(d.message || 'Delete failed', true);
+        return;
+      }
+      if (state.editStaffId === id) resetStaffForm();
+      showToast(`Deleted "${name}"`);
+      await loadStaff();
+      await loadStatus();
+    }
+
+    function prefillStaffAdd(phone, name) {
+      document.getElementById('btnStaffTabDir').click();
+      resetStaffForm();
+      document.getElementById('sfPhone').value = phone || '';
+      document.getElementById('sfName').value = name || '';
+      document.getElementById('sfName').focus();
+    }
+
+    async function loadStaffReport() {
+      const days = document.getElementById('staffReportDays').value || '7';
+      const res = await fetch(`/api/whatsapp/staff/report?days=${days}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const act = data.activity || [];
+      document.getElementById('staffReportBody').innerHTML = act.length
+        ? act.map((a) => `
+          <tr>
+            <td><strong>${esc(a.name)}</strong></td>
+            <td>${esc(a.designation || '-')}</td>
+            <td><code>${esc(a.employee_code || '-')}</code></td>
+            <td>${esc(a.team_name || '-')}</td>
+            <td><strong>${a.messages}</strong></td>
+            <td>${a.groups_active_in}</td>
+            <td style="font-size:11px;color:var(--muted);">${esc(a.last_message_at || '-')}</td>
+          </tr>
+        `).join('')
+        : `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:14px;">No attributed messages from directory members in last ${days} day(s).</td></tr>`;
+
+      const unm = data.unmatched || [];
+      const uWrap = document.getElementById('staffUnmatchedWrap');
+      if (unm.length) {
+        uWrap.classList.remove('hidden');
+        document.getElementById('staffUnmatchedBody').innerHTML = unm.map((u) => `
+          <tr>
+            <td><code>${esc(u.sender_id)}</code></td>
+            <td>${esc(u.sender_name || '-')}</td>
+            <td>${u.messages}</td>
+            <td style="font-size:11px;color:var(--muted);">${esc(u.last_seen || '-')}</td>
+            <td style="text-align:right;"><button class="btn-green" onclick="prefillStaffAdd('${esc(u.sender_id)}', '${esc(u.sender_name || '')}')">+ Add to Staff</button></td>
+          </tr>
+        `).join('');
+      } else {
+        uWrap.classList.add('hidden');
+      }
+    }
+
+    document.getElementById('btnStaffModal').addEventListener('click', () => {
+      document.getElementById('staffModal').classList.remove('hidden');
+      loadStaff();
+    });
+    document.getElementById('btnCloseStaff').addEventListener('click', () => {
+      document.getElementById('staffModal').classList.add('hidden');
+    });
+    document.getElementById('btnStaffTabDir').addEventListener('click', () => {
+      document.getElementById('btnStaffTabDir').classList.add('active');
+      document.getElementById('btnStaffTabRep').classList.remove('active');
+      document.getElementById('staffDirPane').classList.remove('hidden');
+      document.getElementById('staffRepPane').classList.add('hidden');
+    });
+    document.getElementById('btnStaffTabRep').addEventListener('click', () => {
+      document.getElementById('btnStaffTabRep').classList.add('active');
+      document.getElementById('btnStaffTabDir').classList.remove('active');
+      document.getElementById('staffRepPane').classList.remove('hidden');
+      document.getElementById('staffDirPane').classList.add('hidden');
+      loadStaffReport();
+    });
+    document.getElementById('staffForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = {
+        name: document.getElementById('sfName').value.trim(),
+        designation: document.getElementById('sfDesig').value.trim(),
+        employee_code: document.getElementById('sfEmpCode').value.trim(),
+        phone: document.getElementById('sfPhone').value.trim(),
+        team_slug: document.getElementById('sfTeam').value || 'ngnc_engineer',
+      };
+      const url = state.editStaffId ? `/api/whatsapp/staff/${state.editStaffId}` : '/api/whatsapp/staff';
+      const method = state.editStaffId ? 'PATCH' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.ok) {
+        showToast(d.message || 'Save failed', true);
+        return;
+      }
+      showToast(state.editStaffId ? `Updated "${d.member.name}"` : `Added "${d.member.name}"`);
+      resetStaffForm();
+      await loadStaff();
+      await loadStatus();
+      loadMessages();
+    });
+    document.getElementById('btnStaffCancel').addEventListener('click', resetStaffForm);
+    document.getElementById('staffTeamFilter').addEventListener('change', renderStaffDirectory);
+    document.getElementById('staffSearchInput').addEventListener('input', renderStaffDirectory);
+    document.getElementById('staffReportDays').addEventListener('change', loadStaffReport);
+    document.getElementById('btnRefreshStaffReport').addEventListener('click', loadStaffReport);
+
+    // --- NCSS Auto-Task Filter Rules Modal ---
+    async function loadNcssRulesModal() {
+      try {
+        const res = await fetch('/api/whatsapp/ncss-rules');
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.message || 'Failed to load NCSS rules');
+        const r = data.rules || {};
+        document.getElementById('ruleNcssEnabled').checked = !!r.enabled;
+        document.getElementById('ruleIgnoreNoise').checked = r.ignore_noise_messages !== false;
+        document.getElementById('ruleAutoReplyUpdates').checked = r.auto_reply_updates !== false;
+        const tags = new Set((r.enabled_group_tags || []).map((x) => String(x).toLowerCase()));
+        document.querySelectorAll('.rule-group-tag').forEach((cb) => {
+          cb.checked = tags.has(cb.value.toLowerCase());
+        });
+        document.getElementById('ruleAckKeywords').value = (r.ack_keywords || ['ack', 'acknowledge', 'acknowledged', 'tc', 'taking care', 'checking', 'on it', 'working on it']).join(', ');
+        document.getElementById('ruleDoneKeywords').value = (r.done_keywords || ['done', 'solved', 'completed']).join(', ');
+      } catch (err) {
+        showToast(err.message || 'Could not load NCSS rules', true);
+      }
+    }
+
+    document.getElementById('btnNcssRulesModal').addEventListener('click', async () => {
+      document.getElementById('ncssRulesModal').classList.remove('hidden');
+      await loadNcssRulesModal();
+    });
+    const closeNcssRules = () => document.getElementById('ncssRulesModal').classList.add('hidden');
+    document.getElementById('btnCloseNcssRules').addEventListener('click', closeNcssRules);
+    document.getElementById('btnCancelNcssRules').addEventListener('click', closeNcssRules);
+    document.getElementById('btnSaveNcssRules').addEventListener('click', async () => {
+      const enabledTags = [];
+      document.querySelectorAll('.rule-group-tag:checked').forEach((cb) => enabledTags.push(cb.value));
+      const payload = {
+        enabled: document.getElementById('ruleNcssEnabled').checked,
+        enabled_group_tags: enabledTags,
+        ignore_noise_messages: document.getElementById('ruleIgnoreNoise').checked,
+        auto_reply_updates: document.getElementById('ruleAutoReplyUpdates').checked,
+        ack_keywords: document.getElementById('ruleAckKeywords').value,
+        done_keywords: document.getElementById('ruleDoneKeywords').value,
+      };
+      try {
+        const res = await fetch('/api/whatsapp/ncss-rules', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.message || 'Save failed');
+        showToast('NCSS Auto-Task Filter Rules saved!');
+        closeNcssRules();
+      } catch (err) {
+        showToast(err.message || 'Failed to save filter rules', true);
+      }
+    });
+
+    (async () => {
+      const sp = new URLSearchParams(window.location.search);
+      const pDomain = sp.get('domain');
+      const pAck = sp.get('ack');
+      if (pAck) {
+        const ackEl = document.getElementById('ackFilter');
+        if (ackEl) ackEl.value = pAck;
+      }
+      const pathInit = window.location.pathname.endsWith('/troubleshoot')
+        ? 'troubleshoot'
+        : (window.location.pathname.endsWith('/installation')
+            ? 'installation'
+            : (window.location.pathname.endsWith('/sat') ? 'sat' : ''));
+      const initDomain = pDomain || pathInit || 'relevant';
+      if (initDomain !== 'relevant') {
+        switchTopMenu(initDomain, false);
+      } else {
+        await loadMessages();
+      }
+      await loadStatus();
+      await loadGroups(false);
+      state.timer = setInterval(() => {
+        if (state.live) {
+          loadStatus();
+          loadMessages();
+        }
+      }, 5000);
+    })();
+  </script>
+</body>
+</html>

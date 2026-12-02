@@ -80,6 +80,7 @@ except Exception as e:
     print(f"Error registering OLT blueprint: {e}")
 
 import database
+import whatsapp_classifier
 database.init_db()
 database.migrate_excel_to_sqlite()
 
@@ -118,6 +119,28 @@ def _get_secret_key():
         pass
     _CACHED_SECRET_KEY = new_key.encode("utf-8")
     return _CACHED_SECRET_KEY
+
+
+# Ensure .ngnc_secret exists at import time so whatsapp-bridge shares the same key
+_get_secret_key()
+
+
+def _get_wa_bridge_secret():
+    env_sec = os.environ.get("NGNC_WA_SECRET", "").strip()
+    if env_sec:
+        return env_sec
+    return hashlib.sha256(_get_secret_key() + b":wa-bridge").hexdigest()[:32]
+
+
+def _wa_bridge_base_url():
+    return os.environ.get("NGNC_WA_BRIDGE_URL", "http://127.0.0.1:3050").rstrip("/")
+
+
+def _wa_bridge_request(method, path, payload=None, params=None, timeout=8):
+    url = f"{_wa_bridge_base_url()}{path}"
+    headers = {"X-WA-Bridge-Secret": _get_wa_bridge_secret()}
+    resp = requests.request(method, url, json=payload, params=params, headers=headers, timeout=timeout)
+    return resp.status_code, resp.json()
 
 
 def issue_auth_token(username, name, role):
@@ -167,8 +190,13 @@ def _api_auth_guard():
         return None
     if request.method == "OPTIONS":
         return None
-    if request.path in ("/api/auth/login", "/api/auth/logout", "/api/task-presets"):
+    if request.path in ("/api/auth/login", "/api/auth/logout", "/api/task-presets", "/api/app/version") or request.path.startswith("/api/app/download/"):
         return None
+    if request.path.startswith("/api/whatsapp/internal/"):
+        hdr = request.headers.get("X-WA-Bridge-Secret", "")
+        if hdr and hmac.compare_digest(hdr, _get_wa_bridge_secret()):
+            return None
+        return jsonify({"error": "unauthorized", "message": "Invalid WhatsApp bridge secret."}), 401
 
     token = _extract_bearer_token()
     claims = verify_auth_token(token)
@@ -180,6 +208,7 @@ def _api_auth_guard():
 
     admin_only = (
         request.path.startswith("/api/admin/")
+        or request.path == "/api/whatsapp/logout"
         or request.path == "/api/users/import"
         or request.path == "/api/tasks/import"
         or (request.path == "/api/users" and request.method == "POST")
@@ -1013,8 +1042,12 @@ def login():
                 "message": f"Too many failed login attempts. Try again in {retry_after}s."
             }), 429
             
-        # Hardcoded master check OR sheet lookup
-        if username.lower() == MASTER_ADMIN_USER and hmac.compare_digest(str(password), str(MASTER_ADMIN_PASS)):
+        # Lookup in Users sheet / SQLite first
+        users = load_users_from_excel()
+        has_db_admin = any(u["username"].lower() == MASTER_ADMIN_USER for u in users)
+
+        # Fallback to MASTER_ADMIN_PASS only if no admin account exists in DB yet
+        if not has_db_admin and username.lower() == MASTER_ADMIN_USER and hmac.compare_digest(str(password), str(MASTER_ADMIN_PASS)):
             database.db_clear_login_failures(rate_key)
             ONLINE_USERS[MASTER_ADMIN_USER] = get_local_now()
             token = issue_auth_token(MASTER_ADMIN_USER, "System Administrator", "admin")
@@ -1028,9 +1061,7 @@ def login():
                     "reports_access": "true"
                 }
             })
-            
-        # Lookup in Users sheet / SQLite
-        users = load_users_from_excel()
+
         for u in users:
             if u["username"].lower() == username.lower() and database.verify_password(password, u["password"]):
                 u_lower = u["username"].lower()
@@ -1049,7 +1080,7 @@ def login():
                         "username": u["username"],
                         "name": u["name"],
                         "role": role,
-                        "reports_access": u.get("reports_access", "false"),
+                        "reports_access": "true" if role == "admin" else u.get("reports_access", "false"),
                         "break_mode": bool(active_break),
                         "active_break": active_break
                     }
@@ -1546,24 +1577,13 @@ def import_roster():
         roster_entries_to_save = []
         
         # --- 3. Process Employee Rows & All Shift Codes (Including D/O & LEAVE) ---
-        if not date_columns:
-            return jsonify({
-                "error": "invalid_format",
-                "message": "Could not detect date columns in the uploaded roster sheet. Ensure engineer names are in rows and dates are across columns."
-            }), 400
-
         for row in range(header_row_idx + 1, ws.max_row + 1):
             cell_val = ws.cell(row=row, column=name_col_idx).value
             if cell_val is None:
                 continue
-            # Never treat Excel date/datetime/numeric cells as engineer names
-            if isinstance(cell_val, (datetime.datetime, datetime.date, int, float)):
-                continue
                 
             full_name = str(cell_val).strip()
             if not full_name:
-                continue
-            if re.match(r'^(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d+)$', full_name):
                 continue
                 
             # Skip summary / total / legend / holiday notice rows
@@ -2684,14 +2704,27 @@ def get_dashboard_state():
         shifts = database.db_get_shifts()
         duty_status = compute_duty_status_payload()
         ncss_summary = database.db_get_ncss_summary()
-        
+        try:
+            wa_summary = database.db_get_wa_stats()
+            wa_outside_messages = database.db_get_wa_messages(
+                domain="relevant",
+                only_outside=True,
+                hours=168,
+                limit=100,
+            )
+        except Exception:
+            wa_summary = {}
+            wa_outside_messages = []
+
         return jsonify({
             "tasks": filtered_tasks,
             "users": safe_users,
             "roster": roster,
             "shifts": shifts,
             "duty_status": duty_status,
-            "ncss_summary": ncss_summary
+            "ncss_summary": ncss_summary,
+            "wa_summary": wa_summary,
+            "wa_outside_messages": wa_outside_messages,
         })
     except Exception as e:
         print(f"Error loading dashboard state: {e}")
@@ -3104,6 +3137,557 @@ def export_ncss_tasks():
         )
     except Exception as e:
         return jsonify({"error": "error", "message": str(e)}), 500
+
+
+# ------------------------------------------------------------------
+# Standalone NCSS Task Management Window (/ncss/)
+# ------------------------------------------------------------------
+@app.route("/ncss")
+def ncss_redirect():
+    return redirect("/ncss/")
+
+
+@app.route("/ncss/")
+def ncss_index():
+    resp = send_from_directory("static/ncss", "index.html")
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
+
+
+@app.route("/ncss/<path:path>")
+def ncss_static(path):
+    return send_from_directory("static/ncss", path)
+
+
+# ------------------------------------------------------------------
+# WhatsApp Operations Module (NGNC Installation & Troubleshoot)
+# ------------------------------------------------------------------
+@app.route("/whatsapp")
+def whatsapp_redirect():
+    return redirect("/whatsapp/")
+
+
+@app.route("/whatsapp/")
+@app.route("/whatsapp/troubleshoot")
+@app.route("/whatsapp/installation")
+@app.route("/whatsapp/sat")
+def whatsapp_index():
+    resp = send_from_directory("static/whatsapp", "index.html")
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
+
+
+@app.route("/whatsapp/<path:path>")
+def whatsapp_static(path):
+    return send_from_directory("static/whatsapp", path)
+
+
+@app.route("/api/whatsapp/internal/ingest", methods=["POST"])
+def wa_internal_ingest():
+    data = request.json or {}
+    items = data.get("messages") or []
+    inserted = database.db_ingest_wa_messages(items, whatsapp_classifier.classify_whatsapp_message)
+    return jsonify({"ok": True, "inserted": inserted})
+
+
+@app.route("/api/whatsapp/internal/events", methods=["POST"])
+def wa_internal_events():
+    data = request.json or {}
+    events = data.get("events") or []
+    res = database.db_process_wa_events(events)
+    return jsonify({"ok": True, **res})
+
+
+@app.route("/api/whatsapp/internal/groups", methods=["POST"])
+def wa_internal_groups():
+    data = request.json or {}
+    groups = data.get("groups") or []
+    count = database.db_upsert_wa_groups(groups)
+    return jsonify({"ok": True, "groups_synced": count})
+
+
+@app.route("/api/whatsapp/ingest", methods=["POST"])
+def wa_authenticated_ingest():
+    """Allows authenticated operator/admin or external WhatsApp Autopilot hook to push messages."""
+    data = request.json or {}
+    items = data.get("messages")
+    if items is None and data.get("body"):
+        items = [data]
+    inserted = database.db_ingest_wa_messages(items or [], whatsapp_classifier.classify_whatsapp_message)
+    return jsonify({"ok": True, "inserted": inserted})
+
+
+@app.route("/api/whatsapp/status", methods=["GET"])
+def wa_status():
+    stats = database.db_get_wa_stats()
+    bridge = {"status": "bridge_offline", "phone": None, "pushName": None, "qrAvailable": False, "lastError": None}
+    try:
+        code, data = _wa_bridge_request("GET", "/status", timeout=3)
+        if code == 200 and isinstance(data, dict):
+            bridge = {
+                "status": data.get("status", "disconnected"),
+                "phone": data.get("phone"),
+                "pushName": data.get("pushName"),
+                "qrAvailable": bool(data.get("qrAvailable")),
+                "connectedAt": data.get("connectedAt"),
+                "lastError": data.get("lastError"),
+                "targetPhone": data.get("targetPhone"),
+                "pairingCode": data.get("pairingCode"),
+            }
+    except Exception as exc:
+        bridge["lastError"] = str(exc)
+    return jsonify({"ok": True, "bridge": bridge, "stats": stats})
+
+
+@app.route("/api/whatsapp/qr", methods=["GET"])
+def wa_qr():
+    try:
+        code, data = _wa_bridge_request("GET", "/qr", timeout=4)
+        return jsonify(data), code
+    except Exception as exc:
+        return jsonify({"ok": False, "status": "bridge_offline", "qr": None, "error": str(exc)}), 503
+
+
+@app.route("/api/whatsapp/connect", methods=["POST"])
+def wa_connect():
+    payload = request.json or {}
+    try:
+        code, data = _wa_bridge_request("POST", "/connect", payload=payload, timeout=10)
+        return jsonify(data), code
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"WhatsApp bridge unreachable: {exc}"}), 503
+
+
+@app.route("/api/whatsapp/pairing-code", methods=["POST"])
+def wa_pairing_code():
+    data = request.json or {}
+    phone = (data.get("phone") or "").strip()
+    if not phone:
+        return jsonify({"ok": False, "message": "Specific WhatsApp phone number is required (e.g. 01712345678)."}), 400
+    try:
+        code, resp = _wa_bridge_request("POST", "/pairing-code", payload={"phone": phone}, timeout=16)
+        return jsonify(resp), code
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"WhatsApp bridge unreachable: {exc}"}), 503
+
+
+@app.route("/api/whatsapp/disconnect", methods=["POST"])
+def wa_disconnect():
+    try:
+        code, data = _wa_bridge_request("POST", "/disconnect", timeout=8)
+        return jsonify(data), code
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 503
+
+
+@app.route("/api/whatsapp/logout", methods=["POST"])
+def wa_logout():
+    try:
+        code, data = _wa_bridge_request("POST", "/logout", timeout=10)
+        return jsonify(data), code
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 503
+
+
+@app.route("/api/whatsapp/groups", methods=["GET"])
+def wa_groups():
+    refresh = request.args.get("refresh", "0") == "1"
+    bridge_err = None
+    try:
+        code, data = _wa_bridge_request("GET", "/groups", params={"refresh": "1" if refresh else "0"}, timeout=12)
+        if code == 200 and data.get("groups"):
+            database.db_upsert_wa_groups(data["groups"])
+        elif not data.get("ok"):
+            bridge_err = data.get("error")
+    except Exception as exc:
+        bridge_err = str(exc)
+    groups = database.db_get_wa_groups()
+    return jsonify({"ok": True, "groups": groups, "bridge_error": bridge_err})
+
+
+@app.route("/api/whatsapp/groups/tag", methods=["POST"])
+def wa_tag_group():
+    data = request.json or {}
+    jid = (data.get("jid") or "").strip()
+    tag = (data.get("group_tag") or "unassigned").strip()
+    title = data.get("title")
+    if not jid:
+        return jsonify({"ok": False, "message": "Group JID required."}), 400
+    res = database.db_set_wa_group_tag(jid, tag, title=title)
+    database.db_reclassify_wa_group_messages(jid, whatsapp_classifier.classify_whatsapp_message)
+    return jsonify({"ok": True, **res})
+
+
+@app.route("/api/whatsapp/groups/add", methods=["POST"])
+def wa_add_group():
+    data = request.json or {}
+    jid = (data.get("jid") or data.get("wa_group_id") or "").strip()
+    title = (data.get("title") or "").strip()
+    tag = (data.get("group_tag") or "both").strip()
+    if not jid:
+        return jsonify({"ok": False, "message": "WA Group ID (JID) is required."}), 400
+    if "@" not in jid:
+        jid = f"{jid}@g.us"
+    res = database.db_set_wa_group_tag(jid, tag, title=(title or jid))
+    database.db_reclassify_wa_group_messages(jid, whatsapp_classifier.classify_whatsapp_message)
+    return jsonify({"ok": True, **res, "title": title or jid}), 201
+
+
+@app.route("/api/whatsapp/groups/<path:jid>", methods=["DELETE"])
+def wa_delete_group(jid):
+    clean_jid = (jid or "").strip()
+    if not clean_jid:
+        return jsonify({"ok": False, "message": "Group JID required."}), 400
+    deleted = database.db_delete_wa_group(clean_jid)
+    return jsonify({"ok": True, "deleted": bool(deleted), "jid": clean_jid})
+
+
+@app.route("/api/whatsapp/groups/prune", methods=["POST"])
+def wa_prune_groups():
+    removed = database.db_prune_wa_groups_to_tagged()
+    return jsonify({"ok": True, "removed": removed, "groups": database.db_get_wa_groups()})
+
+
+@app.route("/api/whatsapp/ncss-rules", methods=["GET", "POST"])
+def wa_ncss_rules():
+    if request.method == "GET":
+        return jsonify({
+            "ok": True,
+            "rules": database.db_get_wa_ncss_rules(),
+            "groups": database.db_get_wa_groups(),
+            "ncss_summary": database.db_get_ncss_summary(),
+        })
+    data = request.json or {}
+    saved = database.db_save_wa_ncss_rules(data)
+    return jsonify({"ok": True, "rules": saved})
+
+
+@app.route("/api/whatsapp/staff", methods=["GET", "POST"])
+def wa_staff_collection():
+    if request.method == "GET":
+        team_slug = (request.args.get("team") or "").strip()
+        active_only = request.args.get("active_only", "0") == "1"
+        search = (request.args.get("q") or "").strip()
+        teams = database.db_get_wa_teams()
+        staff = database.db_get_wa_staff(team_slug=team_slug, active_only=active_only, search=search)
+        return jsonify({"ok": True, "teams": teams, "staff": staff})
+
+    data = request.json or {}
+    try:
+        member = database.db_create_wa_staff(
+            name=data.get("name"),
+            phone=data.get("phone"),
+            designation=data.get("designation", ""),
+            employee_code=data.get("employee_code", ""),
+            team_slug=data.get("team_slug") or "ngnc_engineer",
+            notes=data.get("notes", ""),
+        )
+        return jsonify({"ok": True, "member": member}), 201
+    except KeyError:
+        return jsonify({"ok": False, "message": "That WhatsApp number is already assigned to another staff member."}), 409
+    except ValueError as exc:
+        return jsonify({"ok": False, "message": str(exc)}), 400
+
+
+@app.route("/api/whatsapp/staff/<int:staff_id>", methods=["PATCH", "DELETE"])
+def wa_staff_item(staff_id):
+    if request.method == "DELETE":
+        deleted = database.db_delete_wa_staff(staff_id)
+        if not deleted:
+            return jsonify({"ok": False, "message": "Staff member not found."}), 404
+        return jsonify({"ok": True, "deleted": True, "id": staff_id})
+
+    data = request.json or {}
+    try:
+        updated = database.db_update_wa_staff(staff_id, data)
+        if not updated:
+            return jsonify({"ok": False, "message": "Staff member not found."}), 404
+        return jsonify({"ok": True, "member": updated})
+    except KeyError:
+        return jsonify({"ok": False, "message": "That WhatsApp number is already assigned to another staff member."}), 409
+    except ValueError as exc:
+        return jsonify({"ok": False, "message": str(exc)}), 400
+
+
+@app.route("/api/whatsapp/staff/report", methods=["GET"])
+def wa_staff_report():
+    days = int(request.args.get("days") or 7)
+    rep = database.db_get_wa_staff_report(days=days)
+    return jsonify({"ok": True, **rep})
+
+
+@app.route("/api/whatsapp/sync", methods=["POST"])
+def wa_sync():
+    try:
+        code, data = _wa_bridge_request("POST", "/sync", timeout=12)
+        if code == 200 and data.get("groups_refreshed") is not None:
+            g_code, g_data = _wa_bridge_request("GET", "/groups", params={"refresh": "1"}, timeout=12)
+            if g_code == 200 and g_data.get("groups"):
+                database.db_upsert_wa_groups(g_data["groups"])
+        return jsonify(data), code
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 503
+
+
+@app.route("/api/whatsapp/messages", methods=["GET"])
+def wa_messages():
+    domain = (request.args.get("domain") or "relevant").strip().lower()
+    category = (request.args.get("category") or "").strip()
+    chat_jid = (request.args.get("chat_jid") or "").strip()
+    search = (request.args.get("q") or "").strip()
+    hours = int(request.args.get("hours") or 72)
+    unlinked = request.args.get("unlinked", "0") == "1"
+    tagged_only = request.args.get("tagged_only", "0") == "1"
+    only_outside = request.args.get("only_outside", "0") == "1"
+    ack_status = (request.args.get("ack_status") or "").strip().lower()
+    limit = int(request.args.get("limit") or 150)
+
+    msgs = database.db_get_wa_messages(
+        domain=domain,
+        category=category,
+        chat_jid=chat_jid,
+        search=search,
+        hours=hours,
+        only_unlinked=unlinked,
+        tagged_only=tagged_only,
+        only_outside=only_outside,
+        ack_status=ack_status,
+        limit=limit,
+    )
+    stats = database.db_get_wa_stats()
+    return jsonify({"ok": True, "messages": msgs, "stats": stats})
+
+
+@app.route("/api/whatsapp/messages/<int:msg_id>/ack", methods=["POST"])
+def wa_message_ack(msg_id):
+    data = request.json or {}
+    status = (data.get("status") or "acknowledged").strip().lower()
+    note = (data.get("note") or "").strip()
+    auth_name = (getattr(g, "auth_user", {}) or {}).get("name") or "NGNC Operator"
+    actor = (data.get("actor") or auth_name).strip()
+    try:
+        updated = database.db_set_wa_message_ack_status(msg_id, status=status, actor_name=actor, note=note)
+    except ValueError as exc:
+        return jsonify({"ok": False, "message": str(exc)}), 400
+    if not updated:
+        return jsonify({"ok": False, "message": "WhatsApp message not found."}), 404
+    return jsonify({"ok": True, "message": updated, "stats": database.db_get_wa_stats()})
+
+
+@app.route("/api/whatsapp/send", methods=["POST"])
+def wa_send():
+    data = request.json or {}
+    jid = (data.get("jid") or "").strip()
+    text = (data.get("text") or "").strip()
+    reply_msg_id = data.get("reply_to_msg_id")
+    if not jid or not text:
+        return jsonify({"ok": False, "message": "Group/chat JID and message text are required."}), 400
+    try:
+        code, resp = _wa_bridge_request("POST", "/send", payload={"jid": jid, "text": text}, timeout=10)
+        if code == 200 and reply_msg_id:
+            try:
+                auth_name = (getattr(g, "auth_user", {}) or {}).get("name") or "NGNC Operator"
+                new_status = "solved" if database._is_staff_solve_text(text) else "acknowledged"
+                database.db_set_wa_message_ack_status(int(reply_msg_id), status=new_status, actor_name=auth_name, note=text)
+            except Exception:
+                pass
+        return jsonify(resp), code
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 503
+
+
+@app.route("/api/whatsapp/messages/<int:msg_id>/create-task", methods=["POST"])
+def wa_create_task_from_message(msg_id):
+    msg = database.db_get_wa_message_by_id(msg_id)
+    if not msg:
+        return jsonify({"ok": False, "message": "WhatsApp message not found."}), 404
+
+    if msg.get("linked_task_id"):
+        return jsonify({"ok": True, "already_linked": True, "task_id": msg["linked_task_id"]})
+
+    data = request.json or {}
+    auth_name = (getattr(g, "auth_user", {}) or {}).get("name") or ""
+    owner = (data.get("owner") or auth_name or "Unassigned").strip()
+    status = (data.get("status") or "In Progress").strip()
+    if status not in ("Pending", "In Progress", "Completed"):
+        status = "In Progress"
+
+    dom = msg.get("ngnc_domain")
+    domain_tag = "WA-INSTALL" if dom == "installation" else ("WA-SAT" if dom == "sat" else "WA-TSHOOT")
+    ids = msg.get("extracted_ids") or []
+    id_part = f" | ID:{','.join(ids[:2])}" if ids else ""
+    group_short = (msg.get("chat_title") or "WhatsApp")[:28]
+    body_short = " ".join((msg.get("body") or "").split())[:220]
+    default_desc = f"[{domain_tag} | {group_short}{id_part}] {body_short}"
+    desc = (data.get("description") or default_desc).strip()
+
+    conn = database.get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT id FROM tasks")
+        task_nums = []
+        for r in cur.fetchall():
+            try:
+                task_nums.append(int(r[0].split("-")[1]))
+            except (IndexError, ValueError):
+                pass
+    finally:
+        conn.close()
+
+    next_id_num = (max(task_nums) + 1) if task_nums else 1001
+    task_id = f"TSK-{next_id_num}"
+    now_str = get_local_now().strftime("%Y-%m-%d %H:%M")
+
+    start_time = now_str if status in ("In Progress", "Completed") else ""
+    end_time = now_str if status == "Completed" else ""
+    duration = calculate_duration(start_time, end_time)
+    assigned_time = now_str if owner != "Unassigned" else ""
+    hist_parts = []
+    if owner != "Unassigned":
+        hist_parts.append(f"[{now_str}] Task assigned to {owner} (from {domain_tag} #{msg_id})")
+    if status == "Pending":
+        pending_reason = (data.get("pending_reason") or "Pending verification from WhatsApp").strip()
+        hist_parts.append(f"[{now_str}] Moved to Pending (Reason: {pending_reason})")
+    else:
+        pending_reason = ""
+
+    new_task = {
+        "id": task_id,
+        "description": desc,
+        "owner": owner,
+        "start_time": start_time,
+        "end_time": end_time,
+        "duration": duration,
+        "status": status,
+        "last_updated": now_str,
+        "pending_reason": pending_reason,
+        "assigned_time": assigned_time,
+        "assignment_history": "\n".join(hist_parts),
+    }
+    database.db_insert_task(new_task)
+    database.db_link_wa_message_task(msg_id, task_id)
+    return jsonify({"ok": True, "task": new_task, "message_id": msg_id}), 201
+
+
+def _parse_semver_tuple(ver_str):
+    import re as _re
+    parts = [int(x) for x in _re.findall(r"\d+", str(ver_str or ""))[:3]]
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
+
+
+def _find_latest_release_binary(prefix, ext):
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates = []
+    for folder_name in ("app_releases", "builds"):
+        folder = os.path.join(base_dir, folder_name)
+        if not os.path.isdir(folder):
+            continue
+        for fname in os.listdir(folder):
+            if fname.startswith(prefix) and fname.endswith(ext):
+                ver_part = fname[len(prefix):-len(ext)].lstrip("v")
+                fpath = os.path.join(folder, fname)
+                if os.path.isfile(fpath):
+                    candidates.append((_parse_semver_tuple(ver_part), ver_part, fname, fpath))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    return candidates[0]
+
+
+def _read_app_release_metadata():
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    ver_file = os.path.join(base_dir, "VERSION")
+    latest_ver = "1.0.0"
+    if os.path.exists(ver_file):
+        try:
+            raw = open(ver_file, "r", encoding="utf-8").read().strip().lstrip("v")
+            if raw:
+                latest_ver = raw
+        except Exception:
+            pass
+
+    sv = _parse_semver_tuple(latest_ver)
+    version_code = sv[0] * 10000 + sv[1] * 100 + sv[2]
+
+    rel_title = f"v{latest_ver}"
+    rel_notes = ""
+    rel_file = os.path.join(base_dir, "RELEASE_NOTES.md")
+    if os.path.exists(rel_file):
+        try:
+            lines = open(rel_file, "r", encoding="utf-8").read().splitlines()
+            capturing = False
+            notes_lines = []
+            for ln in lines:
+                s = ln.strip()
+                if s.startswith("## "):
+                    if capturing:
+                        break
+                    capturing = True
+                    rel_title = s[3:].strip()
+                    continue
+                if capturing:
+                    if s == "---":
+                        break
+                    if s:
+                        notes_lines.append(s)
+            rel_notes = "\n".join(notes_lines[:8])[:700]
+        except Exception:
+            pass
+
+    desk = _find_latest_release_binary("NGNC-Dashboard-Desktop-v", ".exe")
+    andb = _find_latest_release_binary("NGNC-Dashboard-Android-v", ".apk")
+
+    return {
+        "ok": True,
+        "latest_version": latest_ver,
+        "latest_tag": f"v{latest_ver}",
+        "version_code": version_code,
+        "release_title": rel_title,
+        "release_notes": rel_notes,
+        "desktop_available": bool(desk),
+        "desktop_version": desk[1] if desk else latest_ver,
+        "desktop_filename": desk[2] if desk else f"NGNC-Dashboard-Desktop-v{latest_ver}.exe",
+        "desktop_size": os.path.getsize(desk[3]) if desk else 0,
+        "desktop_path": desk[3] if desk else "",
+        "desktop_download_url": "/api/app/download/desktop",
+        "android_available": bool(andb),
+        "android_version": andb[1] if andb else latest_ver,
+        "android_filename": andb[2] if andb else f"NGNC-Dashboard-Android-v{latest_ver}.apk",
+        "android_size": os.path.getsize(andb[3]) if andb else 0,
+        "android_path": andb[3] if andb else "",
+        "android_download_url": "/api/app/download/android",
+        "github_releases_url": "https://github.com/ujjalbs/NGNC-Dashboard/releases",
+    }
+
+
+@app.route("/api/app/version", methods=["GET"])
+def api_app_version():
+    meta = _read_app_release_metadata()
+    meta.pop("desktop_path", None)
+    meta.pop("android_path", None)
+    return jsonify(meta)
+
+
+@app.route("/api/app/download/<platform_name>", methods=["GET"])
+def api_app_download(platform_name):
+    plat = str(platform_name or "").strip().lower()
+    meta = _read_app_release_metadata()
+    if plat == "desktop":
+        fpath = meta.get("desktop_path") or ""
+        fname = meta.get("desktop_filename") or "NGNC-Dashboard-Desktop.exe"
+    elif plat == "android":
+        fpath = meta.get("android_path") or ""
+        fname = meta.get("android_filename") or "NGNC-Dashboard-Android.apk"
+    else:
+        return jsonify({"ok": False, "message": "Unknown platform. Use desktop or android."}), 400
+
+    if not fpath or not os.path.exists(fpath):
+        return jsonify({"ok": False, "message": f"Installer for {plat} not uploaded yet."}), 404
+    return send_file(fpath, as_attachment=True, download_name=fname)
 
 
 if __name__ == "__main__":
